@@ -1,0 +1,139 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+
+#include "PluginProcessor.h"
+#include "VcaLook.h"
+
+// Black pointer knob with a printed scale and a legend underneath. Shows the value while touched.
+class PanelKnob : public juce::Component, private juce::Slider::Listener
+{
+public:
+    using Scale = std::vector<std::pair<float, juce::String>>;   // normalised position, text
+
+    PanelKnob (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, juce::String legend, Scale scale,
+               std::function<juce::String (float)> valueText);
+    ~PanelKnob() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void setScale (Scale s) { scale = std::move (s); repaint(); }
+    void setKnobSize (float s) { knobSize = s; resized(); }
+
+    juce::Slider slider;
+
+private:
+    void sliderValueChanged (juce::Slider*) override { repaint(); }
+    void sliderDragStarted (juce::Slider*) override { repaint(); }
+    void sliderDragEnded (juce::Slider*) override { repaint(); }
+
+    juce::String legendText;
+    Scale scale;
+    std::function<juce::String (float)> valueText;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+    float knobSize = 54.0f;
+};
+
+// Chrome bat toggle. Two positions (top/bottom) or three (top/centre/bottom).
+class PanelToggle : public juce::Component, private juce::AudioProcessorValueTreeState::Listener, private juce::AsyncUpdater
+{
+public:
+    PanelToggle (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, juce::StringArray labelsTopToBottom,
+                 std::vector<int> valuesTopToBottom);
+    ~PanelToggle() override;
+
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+
+private:
+    void parameterChanged (const juce::String&, float) override { triggerAsyncUpdate(); }
+    void handleAsyncUpdate() override { repaint(); }
+    int currentIndex() const;
+
+    juce::AudioProcessorValueTreeState& state;
+    juce::String paramId;
+    juce::StringArray labels;
+    std::vector<int> values;
+};
+
+class GrMeter : public juce::Component
+{
+public:
+    void setGr (float db) { if (std::abs (db - gr) > 0.05f) { gr = db; repaint(); } }
+    void paint (juce::Graphics&) override;
+    static constexpr std::array<float, 10> steps { 20.0f, 14.0f, 10.0f, 8.0f, 6.0f, 4.0f, 3.0f, 2.0f, 1.0f, 0.0f };
+private:
+    float gr = 0.0f;
+};
+
+class Vca2bPanel : public juce::Component, private juce::Timer
+{
+public:
+    explicit Vca2bPanel (Vca2bProcessor&);
+    ~Vca2bPanel() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+
+    static constexpr int panelWidth = 1320, panelHeight = 300;
+    void showSetupForScreenshot() { setupOpen = true; updateSetup(); }
+
+private:
+    void timerCallback() override;
+    void refreshScales();
+    void updateSetup();
+    void paintChannel (juce::Graphics&, int c, float x0);
+    void paintPower (juce::Graphics&);
+    static juce::Image makeFaceImage (int w, int h);
+    juce::Image faceImage;
+    juce::Rectangle<float> powerSwitchBounds() const;
+    juce::Rectangle<float> setupBounds() const;
+
+    Vca2bProcessor& proc;
+    VcaLook look;
+
+    struct Channel
+    {
+        std::unique_ptr<PanelKnob> output, ratio, threshold, attack, release, preset, limiter;
+        std::unique_ptr<PanelToggle> mode, link, bypass;
+        GrMeter meter;
+        bool limLed = false;
+    };
+    std::array<Channel, 2> ch;
+
+    // Setup drawer
+    bool setupOpen = false;
+    struct Drawer : juce::Component
+    {
+        void paint (juce::Graphics& g) override
+        {
+            const auto b = getLocalBounds().toFloat().reduced (0.5f);
+            g.setColour (juce::Colour (0xf0173262));
+            g.fillRoundedRectangle (b, 6.0f);
+            g.setColour (VcaColours::dimLegend.withAlpha (0.45f));
+            g.drawRoundedRectangle (b, 6.0f, 1.0f);
+        }
+    } setupPanel;
+    juce::Label calLabel, colourLabel, profileLabel, namLabel;
+    juce::Slider calSlider;
+    juce::ComboBox colourBox;
+    juce::ToggleButton followButton { "Channel 2 follows channel 1" };
+    juce::TextButton loadProfileButton { "Load profile..." }, defaultsButton { "Defaults" };
+    juce::TextButton loadNamButton { "Load NAM..." }, clearNamButton { "Clear" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> calAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> colourAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> followAttachment;
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::String statusText;
+};
+
+class Vca2bEditor : public juce::AudioProcessorEditor
+{
+public:
+    explicit Vca2bEditor (Vca2bProcessor&);
+    void resized() override;
+
+private:
+    Vca2bPanel panel;
+};

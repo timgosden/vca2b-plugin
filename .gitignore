@@ -1,0 +1,5 @@
+build/
+*.wav
+!Capture/*.wav
+__pycache__/
+.DS_Store

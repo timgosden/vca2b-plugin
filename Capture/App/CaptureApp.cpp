@@ -17,6 +17,7 @@ struct Pass
 {
     juce::String id, what, sweep;
     bool loopback = false;
+    bool full = false;              // part of the optional Full set (after the Quick set)
     bool nam = false;               // plays the standard NAM training input instead of the test signal
     juce::NamedValueSet settings;   // threshold ratio attack release output mode preset limiter
 };
@@ -34,6 +35,7 @@ static std::vector<Pass> loadPasses()
         pass.sweep = p.getProperty ("sweep", {}).toString();
         pass.loopback = (bool) p.getProperty ("loopback", false);
         pass.nam = (bool) p.getProperty ("nam", false);
+        pass.full = p.getProperty ("set", "quick").toString() == "full";
         if (defaults != nullptr)
             for (const auto& kv : defaults->getProperties())
                 pass.settings.set (kv.name, p.hasProperty (kv.name) ? p.getProperty (kv.name, {}) : kv.value);
@@ -376,9 +378,9 @@ private:
             g.setColour (done ? ledGreen : legend.withAlpha (0.5f));
             g.setFont (VcaLook::font (13.0f, true));
             g.drawText (done ? juce::String (juce::CharPointer_UTF8 ("\xe2\x9c\x93")) : juce::String ("o"), 6, 0, 18, h, juce::Justification::centred);
-            g.setColour (legend);
+            g.setColour (p.full ? legend.withAlpha (0.7f) : legend);
             g.setFont (VcaLook::font (13.0f));
-            g.drawText (p.id + "  " + p.what, 28, 0, w - 32, h, juce::Justification::centredLeft, true);
+            g.drawText (p.id + (p.full ? "  [Full]  " : "  ") + p.what, 28, 0, w - 32, h, juce::Justification::centredLeft, true);
         }
         void listBoxItemClicked (int row, const juce::MouseEvent&) override { owner->selectPass (row); }
     };
@@ -676,7 +678,13 @@ private:
             return;
         }
         const auto msg = "Good take: peak " + juce::String (peakDb, 1) + " dBFS, round trip " + juce::String (latency * 1000.0 / signalRate, 1) + " ms.";
-        if (current + 1 < (int) passes.size())
+        if (! p.full && current + 1 < (int) passes.size() && passes[(size_t) current + 1].full)
+        {
+            selectPass (current + 1);
+            statusLabel.setText (msg + "\nQuick set done! That's enough to build the model. You can stop here and tell Claude the captures are in "
+                                 + folder.getFullPathName() + ", or carry on with the Full set.", juce::dontSendNotification);
+        }
+        else if (current + 1 < (int) passes.size())
         {
             selectPass (current + 1);
             statusLabel.setText (msg + "\nNext: set the knobs in yellow, then RECORD.", juce::dontSendNotification);

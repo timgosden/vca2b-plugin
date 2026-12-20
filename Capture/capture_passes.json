@@ -1,5 +1,5 @@
 {
-  "note": "Dial values are 0 (fully anticlockwise) to 10 (fully clockwise), 5 = straight up. Anything not listed uses 'defaults'. Channel 1 only, link off, bypass switch at IN.",
+  "note": "Dial values are 0 (fully anticlockwise) to 10 (fully clockwise), 5 = straight up. Anything not listed uses 'defaults'. Channel 1 unless a pass says channel 2, link off, bypass switch at IN.",
   "defaults": {
     "threshold": 5,
     "ratio": 5,
@@ -14,185 +14,240 @@
     {
       "id": "00",
       "what": "Loopback: interface out cabled straight to interface in, no unit",
-      "loopback": true
+      "loopback": true,
+      "set": "quick"
     },
     {
       "id": "01",
       "what": "Unit in, compressor and limiter OFF (both thresholds fully anticlockwise)",
       "threshold": 0,
-      "limiter": 0
+      "limiter": 0,
+      "set": "quick"
     },
     {
       "id": "02",
-      "what": "Threshold 2.5",
-      "threshold": 2.5,
-      "sweep": "threshold"
+      "what": "NAM capture for the tube and transformer colour. Compressor and limiter OFF (both thresholds fully anticlockwise), output 0. The first time, the app asks for the standard NAM training file input.wav (download it from the NAM trainer's page, it's free). It plays that file through the unit and saves nam-input.wav and nam-output.wav, ready to train.",
+      "nam": true,
+      "threshold": 0,
+      "limiter": 0,
+      "set": "quick"
     },
     {
       "id": "03",
       "what": "Centre setting (threshold 5, ratio 5, attack 5, release 5)",
-      "sweep": "threshold,ratio,attack,release"
+      "sweep": "threshold,ratio,attack,release",
+      "set": "quick"
     },
     {
       "id": "04",
-      "what": "Threshold 7.5",
-      "threshold": 7.5,
-      "sweep": "threshold"
+      "what": "Threshold 10",
+      "threshold": 10,
+      "sweep": "threshold",
+      "set": "quick"
     },
     {
       "id": "05",
-      "what": "Threshold 10",
-      "threshold": 10,
-      "sweep": "threshold"
+      "what": "Ratio 0",
+      "ratio": 0,
+      "sweep": "ratio",
+      "set": "quick"
     },
     {
       "id": "06",
-      "what": "Ratio 0",
-      "ratio": 0,
-      "sweep": "ratio"
+      "what": "Ratio 10",
+      "ratio": 10,
+      "sweep": "ratio",
+      "set": "quick"
     },
     {
       "id": "07",
-      "what": "Ratio 2.5",
-      "ratio": 2.5,
-      "sweep": "ratio"
+      "what": "Attack 0",
+      "attack": 0,
+      "sweep": "attack",
+      "set": "quick"
     },
     {
       "id": "08",
-      "what": "Ratio 7.5",
-      "ratio": 7.5,
-      "sweep": "ratio"
+      "what": "Attack 10",
+      "attack": 10,
+      "sweep": "attack",
+      "set": "quick"
     },
     {
       "id": "09",
-      "what": "Ratio 10",
-      "ratio": 10,
-      "sweep": "ratio"
+      "what": "Release 0",
+      "release": 0,
+      "sweep": "release",
+      "set": "quick"
     },
     {
       "id": "10",
-      "what": "Attack 0",
-      "attack": 0,
-      "sweep": "attack"
+      "what": "Release 10",
+      "release": 10,
+      "sweep": "release",
+      "set": "quick"
     },
     {
       "id": "11",
-      "what": "Attack 2.5",
-      "attack": 2.5,
-      "sweep": "attack"
-    },
-    {
-      "id": "12",
-      "what": "Attack 7.5",
-      "attack": 7.5,
-      "sweep": "attack"
-    },
-    {
-      "id": "13",
-      "what": "Attack 10",
-      "attack": 10,
-      "sweep": "attack"
-    },
-    {
-      "id": "14",
-      "what": "Release 0",
-      "release": 0,
-      "sweep": "release"
-    },
-    {
-      "id": "15",
-      "what": "Release 2.5",
-      "release": 2.5,
-      "sweep": "release"
-    },
-    {
-      "id": "16",
-      "what": "Release 7.5",
-      "release": 7.5,
-      "sweep": "release"
-    },
-    {
-      "id": "17",
-      "what": "Release 10",
-      "release": 10,
-      "sweep": "release"
-    },
-    {
-      "id": "18",
       "what": "PRESET switch, preset 1",
       "mode": "preset",
       "preset": 1,
-      "sweep": "preset"
+      "sweep": "preset",
+      "set": "quick"
     },
     {
-      "id": "19",
+      "id": "12",
       "what": "PRESET switch, preset 2",
       "mode": "preset",
       "preset": 2,
-      "sweep": "preset"
+      "sweep": "preset",
+      "set": "quick"
     },
     {
-      "id": "20",
+      "id": "13",
       "what": "PRESET switch, preset 3",
       "mode": "preset",
       "preset": 3,
-      "sweep": "preset"
+      "sweep": "preset",
+      "set": "quick"
     },
     {
-      "id": "21",
+      "id": "14",
       "what": "PRESET switch, preset 4",
       "mode": "preset",
       "preset": 4,
-      "sweep": "preset"
+      "sweep": "preset",
+      "set": "quick"
     },
     {
-      "id": "22",
+      "id": "15",
       "what": "PRESET switch, preset 5",
       "mode": "preset",
       "preset": 5,
-      "sweep": "preset"
+      "sweep": "preset",
+      "set": "quick"
     },
     {
-      "id": "23",
+      "id": "16",
       "what": "PRESET switch, preset 6",
       "mode": "preset",
       "preset": 6,
-      "sweep": "preset"
+      "sweep": "preset",
+      "set": "quick"
     },
     {
-      "id": "24",
-      "what": "Compressor OFF, limiter 2.5",
-      "threshold": 0,
-      "limiter": 2.5,
-      "sweep": "limiter"
-    },
-    {
-      "id": "25",
+      "id": "17",
       "what": "Compressor OFF, limiter 5",
       "threshold": 0,
       "limiter": 5,
-      "sweep": "limiter"
+      "sweep": "limiter",
+      "set": "quick"
     },
     {
-      "id": "26",
-      "what": "Compressor OFF, limiter 7.5",
-      "threshold": 0,
-      "limiter": 7.5,
-      "sweep": "limiter"
-    },
-    {
-      "id": "27",
+      "id": "18",
       "what": "Compressor OFF, limiter 10",
       "threshold": 0,
       "limiter": 10,
-      "sweep": "limiter"
+      "sweep": "limiter",
+      "set": "quick"
+    },
+    {
+      "id": "19",
+      "what": "Threshold 2.5",
+      "threshold": 2.5,
+      "sweep": "threshold",
+      "set": "full"
+    },
+    {
+      "id": "20",
+      "what": "Threshold 7.5",
+      "threshold": 7.5,
+      "sweep": "threshold",
+      "set": "full"
+    },
+    {
+      "id": "21",
+      "what": "Ratio 2.5",
+      "ratio": 2.5,
+      "sweep": "ratio",
+      "set": "full"
+    },
+    {
+      "id": "22",
+      "what": "Ratio 7.5",
+      "ratio": 7.5,
+      "sweep": "ratio",
+      "set": "full"
+    },
+    {
+      "id": "23",
+      "what": "Attack 2.5",
+      "attack": 2.5,
+      "sweep": "attack",
+      "set": "full"
+    },
+    {
+      "id": "24",
+      "what": "Attack 7.5",
+      "attack": 7.5,
+      "sweep": "attack",
+      "set": "full"
+    },
+    {
+      "id": "25",
+      "what": "Release 2.5",
+      "release": 2.5,
+      "sweep": "release",
+      "set": "full"
+    },
+    {
+      "id": "26",
+      "what": "Release 7.5",
+      "release": 7.5,
+      "sweep": "release",
+      "set": "full"
+    },
+    {
+      "id": "27",
+      "what": "Compressor OFF, limiter 2.5",
+      "threshold": 0,
+      "limiter": 2.5,
+      "sweep": "limiter",
+      "set": "full"
     },
     {
       "id": "28",
-      "what": "NAM capture for the tube and transformer colour. Compressor and limiter OFF (both thresholds fully anticlockwise), output 0. The first time, the app asks for the standard NAM training file input.wav (download it from the NAM trainer's page, it's free). It plays that file through the unit and saves nam-input.wav and nam-output.wav, ready to train.",
-      "nam": true,
+      "what": "Compressor OFF, limiter 7.5",
       "threshold": 0,
-      "limiter": 0
+      "limiter": 7.5,
+      "sweep": "limiter",
+      "set": "full"
+    },
+    {
+      "id": "29",
+      "what": "Output +10 with the centre settings (checks the output knob sits outside the compressor loop)",
+      "output": 10,
+      "sweep": "output",
+      "set": "full"
+    },
+    {
+      "id": "30",
+      "what": "Channel 2: move both cables to channel 2 (and pick channel 2's input and output on the first page if they differ). Compressor and limiter OFF.",
+      "channel": 2,
+      "threshold": 0,
+      "limiter": 0,
+      "set": "full"
+    },
+    {
+      "id": "31",
+      "what": "Channel 2, centre setting (threshold 5, ratio 5, attack 5, release 5)",
+      "channel": 2,
+      "sweep": "channel2",
+      "set": "full"
     }
-  ]
+  ],
+  "sets": {
+    "quick": "Quick: 19 passes, about 25 minutes. Enough to fit the model.",
+    "full": "Full: 32 passes, about 40 minutes. Adds the in-between knob positions, an output check and channel 2."
+  }
 }

@@ -22,9 +22,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "TubeStages.h"
 
 namespace vca2b
 {
@@ -89,17 +92,14 @@ struct Profile
     float limAttackMs = 0.6f;
     float limReleaseS = 0.5f;
 
-    // Tube colour. Amplitudes are in "dBu volts": a sine peaking at 1.0 reads 0 dBu.
-    // The gain cell is a balanced (push-pull) dual triode with balance trims, so odd order dominates
-    // and grows as the bias moves with gain reduction; residual imbalance leaves a little 2nd.
-    float cellH2 = 2.0e-4f;          // 2nd harmonic coefficient at 0 dB GR (imbalance)
-    float cellH2PerDb = 0.5e-4f;     // extra 2nd per dB of gain reduction
-    float cellH3 = 1.0e-4f;          // 3rd harmonic (compressive) coefficient at 0 dB GR
-    float cellH3PerDb = 1.5e-4f;     // extra 3rd per dB of gain reduction
+    // Tube colour (component models in TubeStages). Amplitudes are in "dBu volts": a sine
+    // peaking at 1.0 reads 0 dBu.
+    float cellDrive = 0.01f;         // ECC81 grid volts (peak) per dBu volt: the input transformer ratio
+    float cellImbalance = 0.003f;    // mismatch left after the balance trims: 2nd harmonic and thump
+    float outputImbalance = 0.03f;   // mismatch of the ECC82 output pair
     float transformerSat = 4.0e-4f;  // low-frequency core saturation (cubic on the band below ~60 Hz)
     float transformerCornerHz = 60.0f;
     float outputClipDbu = 26.0f;     // output stage soft limit (spec: > +26 dBu at 1% THD)
-    float outputAsym = 0.01f;         // even-order lean of the output stage
     float highPassHz = 5.0f;
     float lowPassHz = 40000.0f;
 
@@ -133,14 +133,33 @@ struct ChannelSettings
     bool bypass = false;
 };
 
+// The solved tube stage tables for a profile. Building takes a few hundred ms, so callers on a
+// real-time path build them elsewhere and hand them over.
+struct Stages
+{
+    GainCell cell;
+    OutputStage output;
+    float cellDrive = -1.0f, cellImbalance = 0.0f, outputClipDbu = 0.0f, outputImbalance = 0.0f;
+
+    static std::shared_ptr<const Stages> build (const Profile& p);
+    bool matches (const Profile& p) const
+    {
+        return cellDrive == p.cellDrive && cellImbalance == p.cellImbalance
+            && outputClipDbu == p.outputClipDbu && outputImbalance == p.outputImbalance;
+    }
+};
+
 class Engine
 {
 public:
     static constexpr int maxChannels = 2;
 
+    Engine();
+
     void prepare (double sampleRate);
     void reset();
-    void setProfile (const Profile& p) { profile = p; dirty = true; }
+    // Builds the tube stages if 'built' is null or doesn't match the profile.
+    void setProfile (const Profile& p, std::shared_ptr<const Stages> built = nullptr);
     const Profile& getProfile() const { return profile; }
     void setSettings (int ch, const ChannelSettings& s) { settings[(size_t) ch] = s; dirty = true; }
     void setDbuAtZeroDbfs (float dbu) { dbuAt0 = dbu; dirty = true; }
@@ -187,6 +206,7 @@ private:
     float timeCoef (double seconds) const;
 
     Profile profile;
+    std::shared_ptr<const Stages> stages;
     std::array<ChannelSettings, maxChannels> settings {};
     std::array<Channel, maxChannels> ch {};
     std::array<float, maxChannels> meterGr {}, meterLimHold {};

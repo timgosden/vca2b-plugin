@@ -145,6 +145,97 @@ def fit_static(points, ref_gain_db, ratio_fixed=None):
         t, ratio = r.x[0], ratio_fixed
     return dict(threshold_dbu=float(t), ratio=float(ratio), rms_error_db=float(np.sqrt(np.mean(r.fun ** 2))))
 
+# ----------------------------------------------------------------------------- sanity checks
+
+# What the schematic and manual allow, with generous margins for part tolerances.
+LIMITS = {"threshold_dbu": (-32.0, 26.0), "ratio": (1.2, 40.0), "attack_ms": (0.05, 300.0), "release_s": (0.02, 12.0)}
+ORDER = {"threshold": ("threshold_dbu", -1), "ratio": ("ratio", +1), "attack": ("attack_ms", +1),
+         "release": ("release_s", +1), "limiter": ("threshold_dbu", -1)}
+
+def value_of(q, key):
+    if key in ("threshold_dbu", "ratio"):
+        return (q.get("static") or {}).get(key)
+    return (q.get("times") or {}).get(key)
+
+def drop(q, key):
+    if key in ("threshold_dbu", "ratio"):
+        q["static"] = None
+    elif q.get("times"):
+        q["times"][key] = None
+
+def sanity_checks(passes, dry, meta, unit_db, loop_db=None):
+    """Takes out anything a correct take couldn't produce, and says which pass to redo."""
+    w = []
+    if loop_db is not None and abs(loop_db) > 3.0:
+        w.append(f"pass 00: the loopback gain is {loop_db:+.1f} dB. Check the interface gain knob is at its usual mark.")
+    off = next((q for q in passes if q["id"] == "01"), None)
+    if off is not None:
+        pts = staircase_points(dry, off["y"], meta)
+        g = np.array([p["out_dbfs"] - p["in_dbfs"] for p in pts])
+        if g[:15].max() - g.min() > 0.5:
+            w.append("pass 01: shows gain reduction. Both thresholds must be fully anticlockwise (OFF). Redo pass 01.")
+    lags = [q["lag"] for q in passes]
+    med = np.median(lags)
+    for q in passes:
+        if abs(q["lag"] - med) > 0.002 * SR:
+            w.append(f"pass {q['id']}: the round trip delay changed ({q['lag']} vs {int(med)} samples). Was the buffer size changed?")
+    for q in passes:
+        if q["loopback"] or q["id"] == "01" or "channel2" in q["sweep"] or "points" not in q:
+            continue
+        compressing = float(q["settings"]["threshold"]) > 0 or float(q["settings"]["limiter"]) > 0
+        if compressing and q.get("static") is None:
+            w.append(f"pass {q['id']}: no gain reduction at all. Check the threshold knob and that the unit isn't bypassed. Redo it.")
+        for key, (lo, hi) in LIMITS.items():
+            v = value_of(q, key)
+            if v is not None and not lo <= v <= hi:
+                w.append(f"pass {q['id']}: {key} came out at {v:.3g}, outside what the circuit can do. Left out; redo it.")
+                drop(q, key)
+    # each knob's values must move one way along the dial; a pass out of order had a knob set wrong
+    for sweep, (key, sign) in ORDER.items():
+        pts = sorted([(float(q["settings"][sweep]), q) for q in passes
+                      if sweep in q["sweep"].split(",") and q["settings"]["mode"] == "manual" and value_of(q, key) is not None],
+                     key=lambda t: t[0])
+        changed = True
+        while changed and len(pts) >= 3:
+            changed = False
+            vals = [sign * value_of(q, key) for _, q in pts]
+            bad = [i for i in range(len(vals) - 1) if vals[i + 1] < vals[i] - 1e-6]
+            if not bad:
+                break
+            # take out the point whose removal leaves the rest in order with the least disturbance
+            cands = {bad[0], bad[0] + 1}
+            def ok_without(i):
+                v = vals[:i] + vals[i + 1:]
+                return all(v[k + 1] >= v[k] - 1e-6 for k in range(len(v) - 1))
+            i = next((c for c in sorted(cands) if ok_without(c)), bad[0] + 1)
+            dial, q = pts.pop(i)
+            w.append(f"pass {q['id']}: {sweep} at {dial:g} doesn't fit between its neighbours, so a knob was probably "
+                     "set differently. Left out; redo it.")
+            drop(q, key)
+            changed = True
+    return w
+
+def compare_passes(passes, w):
+    """Checks that need two passes: output knob outside the loop, channel 2 against channel 1."""
+    by = {q["id"]: q for q in passes}
+    centre = next((q for q in passes if q["sweep"] == "threshold,ratio,attack,release"), None)
+    if centre is None or "gr" not in centre:
+        return
+    for q in passes:
+        if "gr" not in q or q is centre:
+            continue
+        same_knobs = all(q["settings"][k] == centre["settings"][k] for k in ("threshold", "ratio", "attack", "release", "mode", "limiter"))
+        if not same_knobs:
+            continue
+        d = float(np.sqrt(np.mean((q["gr"] - centre["gr"]) ** 2)))
+        if q["sweep"] == "output" and d > 0.5:
+            w.append(f"pass {q['id']}: turning the output up changed the compression by {d:.1f} dB. On the schematic the "
+                     "output knob is outside the loop, so either a knob moved or this unit differs. Tell Claude.")
+        if "channel2" in q["sweep"]:
+            note = f"channel 2 matches channel 1 within {d:.2f} dB" if d <= 0.5 else \
+                   f"channel 2 compresses {d:.1f} dB differently from channel 1 (worth a service check, or a separate channel 2 profile)"
+            w.append(f"pass {q['id']}: {note}.")
+
 # ----------------------------------------------------------------------------- main
 
 def load_mono(path):
@@ -184,11 +275,14 @@ def main():
         if len(y) < len(dry):
             y = np.pad(y, (0, len(dry) - len(y)))
         s = {k: p.get(k, v) for k, v in defaults.items()}
-        passes.append(dict(id=p["id"], sweep=p.get("sweep", ""), loopback=p.get("loopback", False), settings=s, y=y, lag=lag))
+        # channel 2 passes only check the match between the two sides, they don't feed the tables
+        sweep = "channel2" if int(p.get("channel", 1)) != 1 else p.get("sweep", "")
+        passes.append(dict(id=p["id"], sweep=sweep, loopback=p.get("loopback", False), settings=s, y=y, lag=lag))
         print(f"pass {p['id']}: latency {lag} samples")
 
     # Interface correction from the loopback, unit's own gain from the compressor-off pass
     loop = next((q for q in passes if q["loopback"]), None)
+    iface_db = 0.0
     if loop is not None:
         pts = staircase_points(dry, loop["y"], meta)
         iface_db = float(np.median([q["out_dbfs"] - q["in_dbfs"] for q in pts[:15]]))
@@ -217,6 +311,8 @@ def main():
             print(f"pass {q['id']}: T {st['threshold_dbu']:+.1f} dBu  R {st['ratio']:.2f}  "
                   f"att {tc['attack_ms']}  rel {tc['release_s']}")
 
+    warnings = sanity_checks(passes, dry, meta, unit_db, loop_db=iface_db if loop is not None else None)
+
     # ------------------------------------------------------------------ build the profile
     prof = {"name": "Measured " + os.path.basename(os.path.normpath(F))}
     def table(sweep, key, value_fn, extra=()):
@@ -229,8 +325,16 @@ def main():
         pts.sort()
         return pts if len(pts) >= 2 else None
 
+    def with_bottom(t):
+        """Threshold-style table: dial 0 is OFF. If the lowest measured point is above the bottom,
+        extend the line through the two lowest points down to dial 0.01 (the scale is linear in dB)."""
+        t = [[max(0.01, d), v] for d, v in t]
+        if t[0][0] > 0.5:
+            (d0, v0), (d1, v1) = t[0], t[1]
+            t.insert(0, [0.01, float(np.clip(v0 + (v0 - v1) / (d1 - d0) * (d0 - 0.01), -40, 30))])
+        return [[0.0, 40.0]] + t
     t = table("threshold", "threshold", lambda q: q["static"]["threshold_dbu"])
-    if t: prof["threshold_dbu"] = [[0.0, 40.0]] + [[max(0.01, d), v] for d, v in t]
+    if t: prof["threshold_dbu"] = with_bottom(t)
     t = table("ratio", "ratio", lambda q: q["static"]["ratio"])
     if t: prof["ratio"] = t
     t = table("attack", "attack", lambda q: q["times"]["attack_ms"])
@@ -238,34 +342,13 @@ def main():
     t = table("release", "release", lambda q: q["times"]["release_s"])
     if t: prof["release_s"] = t
     t = table("limiter", "limiter", lambda q: q["static"]["threshold_dbu"])
-    if t: prof["limiter_threshold_dbu"] = [[0.0, 40.0]] + [[max(0.01, d), v] for d, v in t]
+    if t: prof["limiter_threshold_dbu"] = with_bottom(t)
     lims = [q for q in passes if q.get("static") and "limiter" in q["sweep"]]
     if lims:
         prof["limiter"] = {
             "attack_ms": float(np.median([q["times"]["attack_ms"] for q in lims if q["times"]["attack_ms"]] or [0.6])),
             "release_s": float(np.median([q["times"]["release_s"] for q in lims if q["times"]["release_s"]] or [0.5])),
         }
-
-    # Tube colour: 2nd harmonic of the gain cell against gain reduction, from every compressing step
-    # (amplitude A at the cell: H2/H1 = h2*A/2, H3/H1 = h3*A^2/4)
-    xs, y2, y3 = [], [], []
-    for q in passes:
-        for p in q.get("points", []):
-            lout = p["out_dbfs"] + DBU - unit_db
-            g = unit_db - (p["out_dbfs"] - p["in_dbfs"])
-            A = 10 ** (lout / 20)
-            if -12 < lout < 16 and p["h2"] > 1e-6:
-                xs.append(max(0.0, g)); y2.append(2 * p["h2"] / A); y3.append(4 * p["h3"] / A ** 2)
-    if len(xs) > 10:
-        k2, c2 = np.polyfit(xs, y2, 1)
-        k3, c3 = np.polyfit(xs, y3, 1)
-        # The output stage adds its own 2nd (asymmetry a/clip) and 3rd (tanh, 1/(3 clip^2)) at the
-        # same level whatever the gain reduction; take those off so only the gain cell's share is left.
-        clip = 10 ** (26.0 / 20)
-        c2 -= 0.01 / clip
-        c3 -= 1.0 / (3 * clip ** 2)
-        prof["colour"] = {"cell_h2": float(max(0.0, c2)), "cell_h2_per_db": float(max(0.0, k2)),
-                          "cell_h3": float(max(0.0, c3)), "cell_h3_per_db": float(max(0.0, k3))}
 
     # Presets: attack and release per preset; programme-dependent ones refined with the model if available
     presets = []
@@ -281,9 +364,23 @@ def main():
 
     if args.render:
         refine_static(args.render, prof, passes, dry, meta, unit_db)
+        refine_colour(args.render, prof, passes, dry, meta, unit_db)
         refine_times(args.render, prof, passes, dry, meta, unit_db)
         refine_presets(args.render, prof, passes, dry, meta, unit_db)
         report["model_check"] = model_check(args.render, prof, passes, dry, meta, unit_db)
+        errs = {k: v for k, v in report["model_check"].items()}
+        if errs:
+            med = float(np.median(list(errs.values())))
+            for k, v in errs.items():
+                if v > max(0.5, 3 * med):
+                    warnings.append(f"pass {k}: the model can't match this take well ({v:.1f} dB rms vs {med:.1f} typical). "
+                                    "Check the knobs were as shown, and redo it if unsure.")
+        compare_passes(passes, warnings)
+
+    report["warnings"] = warnings
+    print("\n".join(["", "Checks:"] + (warnings or ["all passes look consistent"])))
+    with open(os.path.join(F, "VCA2B-fit-checks.txt"), "w") as fh:
+        fh.write("\n".join(warnings or ["All passes look consistent."]) + "\n")
 
     out = args.out or os.path.join(F, "VCA2B-profile.json")
     for p in prof.get("presets", []):
@@ -329,7 +426,8 @@ def refine_static(binary, prof, passes, dry, meta, unit_db):
                 continue
             for i, (dial, val) in enumerate(prof[key]):
                 q = next((x for x in passes if sweep in x["sweep"].split(",") and x.get("points") and x.get("static")
-                          and abs(max(0.01, float(x["settings"][sweep])) - dial) < 1e-6 and x["settings"]["mode"] == "manual"), None)
+                          and abs((float(x["settings"][sweep]) if key == "ratio" else max(0.01, float(x["settings"][sweep]))) - dial) < 1e-6
+                          and x["settings"]["mode"] == "manual"), None)
                 if q is None:
                     continue
                 want = np.array([p["out_dbfs"] for p in q["points"]])
@@ -344,12 +442,46 @@ def refine_static(binary, prof, passes, dry, meta, unit_db):
                 prof[key][i][1] = float(np.exp(r.x) if log else r.x)
                 print(f"{key} dial {dial}: {val:.3g} -> {prof[key][i][1]:.3g} (err {np.sqrt(r.fun):.2f} dB)")
 
+def refine_colour(binary, prof, passes, dry, meta, unit_db):
+    """Tube colour from the harmonics on the staircases. The ECC81 cell's 3rd harmonic grows with
+    gain reduction at a rate set by the grid drive (the input transformer ratio); its 2nd comes
+    from the imbalance left after trimming. Fitted with the component model itself."""
+    from scipy.optimize import minimize_scalar
+    qs = [q for q in passes if q.get("points") and q.get("static") and "channel2" not in q["sweep"]
+          and q["settings"]["mode"] == "manual" and float(q["settings"]["ratio"]) >= 5][:3]
+    if not qs:
+        return
+    prof.setdefault("colour", {})
+    def harmonics_db(points, key):
+        return np.array([20 * np.log10(max(p[key], 1e-7)) for p in points])
+    with tempfile.TemporaryDirectory() as tmp:
+        dp = os.path.join(tmp, "dry.wav"); sf.write(dp, dry, SR, subtype="FLOAT")
+        def cost(key, field, value):
+            trial = json.loads(json.dumps(prof)); trial["colour"][field] = float(value)
+            err = []
+            for q in qs:
+                y = render(binary, trial, q["settings"], dp, tmp) * 10 ** (unit_db / 20)
+                got, want = harmonics_db(staircase_points(dry, y, meta), key), harmonics_db(q["points"], key)
+                use = want > -105   # below that it's the noise floor of the take
+                err.extend((got - want)[use])
+            return float(np.mean(np.square(err))) if err else 0.0
+        r = minimize_scalar(lambda lv: cost("h3", "cell_drive", np.exp(lv)), bounds=(np.log(0.002), np.log(0.08)),
+                            method="bounded", options={"xatol": 0.02, "maxiter": 16})
+        prof["colour"]["cell_drive"] = float(np.exp(r.x))
+        print(f"cell drive {prof['colour']['cell_drive']:.4f} V per dBu volt (H3 err {np.sqrt(r.fun):.1f} dB)")
+        r = minimize_scalar(lambda v: cost("h2", "cell_imbalance", v), bounds=(0.0, 0.04),
+                            method="bounded", options={"xatol": 2e-4, "maxiter": 16})
+        prof["colour"]["cell_imbalance"] = float(r.x)
+        print(f"cell imbalance {100 * r.x:.2f} % (H2 err {np.sqrt(r.fun):.1f} dB)")
+
 def refine_times(binary, prof, passes, dry, meta, unit_db):
     """Adjusts each measured attack and release table point so the model's envelope matches the take."""
     from scipy.optimize import minimize_scalar
     with tempfile.TemporaryDirectory() as tmp:
         dp = os.path.join(tmp, "dry.wav"); sf.write(dp, dry, SR, subtype="FLOAT")
-        for key, sweep in (("attack_ms", "attack"), ("release_s", "release")):
+        # release first: it shows on its own in the recovery tails, and a wrong release would
+        # otherwise be soaked up by the attack
+        for key, sweep in (("release_s", "release"), ("attack_ms", "attack")):
             if key not in prof:
                 continue
             for i, (dial, val) in enumerate(prof[key]):
@@ -362,8 +494,11 @@ def refine_times(binary, prof, passes, dry, meta, unit_db):
                     y = render(binary, trial, q["settings"], dp, tmp) * 10 ** (unit_db / 20)
                     gm, _ = gr_envelope(dry, y, meta, unit_db)
                     return float(np.mean((gm - q["gr"]) ** 2))
+                # The feedback loop closes faster than the RC itself, so the measured attack can be a
+                # few times shorter than the network's time constant: search wide, upwards for attack.
                 lv = np.log(val)
-                r = minimize_scalar(cost, bounds=(lv - 0.7, lv + 0.7), method="bounded", options={"xatol": 0.02, "maxiter": 14})
+                lo, hi = (lv - 0.5, lv + 1.8) if key == "attack_ms" else (lv - 0.7, lv + 0.7)
+                r = minimize_scalar(cost, bounds=(lo, hi), method="bounded", options={"xatol": 0.02, "maxiter": 18})
                 prof[key][i][1] = float(np.exp(r.x))
                 print(f"{key} dial {dial}: {val:.3g} -> {prof[key][i][1]:.3g}")
 
@@ -376,10 +511,12 @@ def refine_presets(binary, prof, passes, dry, meta, unit_db):
                 continue
             stages = {5: 2, 6: 3}.get(n, 1)
             p0 = prof["presets"][n - 1]
+            # the measured attack is the closed loop's, a few times faster than the network itself
             if stages == 1:
-                x0 = np.log([p0["release_s"][0], p0["attack_ms"]])
+                x0 = np.log([p0["release_s"][0], 2.5 * p0["attack_ms"]])
             else:
-                x0 = np.log([0.5, 4.0, 20.0][:stages] + [1.0, 4.0][:stages - 1] + [p0["attack_ms"]])
+                x0 = np.log([0.5, 4.0, 20.0][:stages] + [1.0, 4.0][:stages - 1] + [2.5 * p0["attack_ms"]])
+            simplex = np.vstack([x0] + [x0 + 0.5 * np.eye(len(x0))[i] for i in range(len(x0))])
             def cost(v):
                 v = np.exp(v)
                 trial = json.loads(json.dumps(prof))
@@ -387,7 +524,7 @@ def refine_presets(binary, prof, passes, dry, meta, unit_db):
                 y = render(binary, trial, q["settings"], dp, tmp) * 10 ** (unit_db / 20)
                 gm, _ = gr_envelope(dry, y, meta, unit_db)
                 return float(np.mean((gm - q["gr"]) ** 2))
-            r = minimize(cost, x0, method="Nelder-Mead", options={"maxfev": 25 + 25 * stages, "xatol": 0.03, "fatol": 0.005})
+            r = minimize(cost, x0, method="Nelder-Mead", options={"maxfev": 40 + 30 * stages, "xatol": 0.03, "fatol": 0.002, "initial_simplex": simplex})
             v = np.exp(r.x)
             prof["presets"][n - 1] = {"attack_ms": float(v[-1]), "release_s": [float(a) for a in v[:stages]], "charge_s": [float(a) for a in v[stages:-1]]}
             print(f"preset {n}: attack {v[-1]:.2f} ms, release {np.round(v[:stages], 2)} charge {np.round(v[stages:-1], 2)} (err {np.sqrt(r.fun):.2f} dB)")

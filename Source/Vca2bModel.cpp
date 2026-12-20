@@ -72,14 +72,16 @@ bool Profile::fromJson (const std::string& text, std::string* error)
         if (j.contains ("colour"))
         {
             const auto& c = j.at ("colour");
-            readValue (c, "cell_h2", p.cellH2);
-            readValue (c, "cell_h2_per_db", p.cellH2PerDb);
-            readValue (c, "cell_h3", p.cellH3);
-            readValue (c, "cell_h3_per_db", p.cellH3PerDb);
+            readValue (c, "cell_drive", p.cellDrive);
+            readValue (c, "cell_imbalance", p.cellImbalance);
+            readValue (c, "output_imbalance", p.outputImbalance);
+            p.cellDrive = std::clamp (p.cellDrive, 1.0e-4f, 1.0f);
+            p.cellImbalance = std::clamp (p.cellImbalance, -0.1f, 0.1f);
+            p.outputImbalance = std::clamp (p.outputImbalance, -0.2f, 0.2f);
             readValue (c, "transformer_sat", p.transformerSat);
             readValue (c, "transformer_corner_hz", p.transformerCornerHz);
             readValue (c, "output_clip_dbu", p.outputClipDbu);
-            readValue (c, "output_asym", p.outputAsym);
+            p.outputClipDbu = std::clamp (p.outputClipDbu, 12.0f, 36.0f);
             readValue (c, "high_pass_hz", p.highPassHz);
             readValue (c, "low_pass_hz", p.lowPassHz);
         }
@@ -123,9 +125,9 @@ std::string Profile::toJson() const
     j["detector_offset_db"] = detectorOffsetDb;
     j["control_curve"] = controlCurve;
     j["limiter"] = { { "ratio", limRatio }, { "attack_ms", limAttackMs }, { "release_s", limReleaseS } };
-    j["colour"] = { { "cell_h2", cellH2 }, { "cell_h2_per_db", cellH2PerDb }, { "cell_h3", cellH3 }, { "cell_h3_per_db", cellH3PerDb },
+    j["colour"] = { { "cell_drive", cellDrive }, { "cell_imbalance", cellImbalance }, { "output_imbalance", outputImbalance },
                     { "transformer_sat", transformerSat }, { "transformer_corner_hz", transformerCornerHz },
-                    { "output_clip_dbu", outputClipDbu }, { "output_asym", outputAsym },
+                    { "output_clip_dbu", outputClipDbu },
                     { "high_pass_hz", highPassHz }, { "low_pass_hz", lowPassHz } };
     json pr = json::array();
     for (const auto& t : presets)
@@ -136,6 +138,32 @@ std::string Profile::toJson() const
 
 //==============================================================================
 // Engine
+
+std::shared_ptr<const Stages> Stages::build (const Profile& p)
+{
+    auto s = std::make_shared<Stages>();
+    s->cell.build (p.cellDrive, p.cellImbalance);
+    s->output.build (p.outputClipDbu, p.outputImbalance);
+    s->cellDrive = p.cellDrive;
+    s->cellImbalance = p.cellImbalance;
+    s->outputClipDbu = p.outputClipDbu;
+    s->outputImbalance = p.outputImbalance;
+    return s;
+}
+
+Engine::Engine()
+{
+    setProfile (profile);
+}
+
+void Engine::setProfile (const Profile& p, std::shared_ptr<const Stages> built)
+{
+    if (built == nullptr || ! built->matches (p))
+        built = (stages != nullptr && stages->matches (p)) ? stages : Stages::build (p);
+    profile = p;
+    stages = std::move (built);
+    dirty = true;
+}
 
 void Engine::prepare (double sampleRate)
 {
@@ -327,22 +355,16 @@ void Engine::process (float* const* data, int numChannels, int numSamples)
                 u -= profile.transformerSat * b * b * b;
             }
 
-            const float g = std::pow (10.0f, -c.appliedGr / 20.0f);
-            float v = u * g;
-            if (tubeColour)
-            {
-                const float h2 = profile.cellH2 + profile.cellH2PerDb * c.appliedGr;
-                const float h3 = profile.cellH3 + profile.cellH3PerDb * c.appliedGr;
-                v = v + h2 * v * v - h3 * v * v * v;
-            }
-            v = c.dcBlock.hp (v);
+            // Gain cell: the ECC81 pair biased down its curves (tube colour), or an ideal VCA.
+            float v = tubeColour ? stages->cell.process (u, stages->cell.biasFor (c.appliedGr))
+                                 : u * std::pow (10.0f, -c.appliedGr / 20.0f);
+            v = c.dcBlock.hp (v);   // output transformer: blocks DC and most of the bias "thump"
 
             // The side chain taps the top of the output GAIN pot (TE151-42/44), so it hears the gain
             // cell before the makeup: the output knob is outside the loop.
             c.lastCell = v;
             float y = v * c.makeup;
-            const float t = std::tanh (y / clip);
-            y = clip * (t + profile.outputAsym * t * t);
+            y = tubeColour ? stages->output.process (y) : clip * std::tanh (y / clip);
             y = c.outHp.hp (c.outLp.lp (y));
 
             const float target = s.bypass ? 1.0f : 0.0f;

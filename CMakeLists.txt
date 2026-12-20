@@ -50,7 +50,7 @@ if(NOT MSVC)
 endif()
 
 # The compressor model itself: plain C++, shared by the plugin and the offline tools.
-add_library(vca2b_model STATIC Source/Vca2bModel.cpp)
+add_library(vca2b_model STATIC Source/Vca2bModel.cpp Source/TubeStages.cpp)
 target_include_directories(vca2b_model PUBLIC Source)
 target_link_libraries(vca2b_model PUBLIC nam_headers)
 set_target_properties(vca2b_model PROPERTIES POSITION_INDEPENDENT_CODE ON)

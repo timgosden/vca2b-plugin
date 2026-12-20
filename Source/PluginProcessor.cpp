@@ -233,11 +233,13 @@ bool Vca2bProcessor::loadProfile (const juce::String& json, juce::String& error)
             return false;
         }
     }
+    // Solve the tube stages here, outside the lock, so the audio thread never waits for it.
+    auto stages = vca2b::Stages::build (p);
     {
         const juce::ScopedLock sl (profileLock);
         profile = p;
         profileJson = json;
-        engine.setProfile (p);
+        engine.setProfile (p, std::move (stages));
     }
     if (onProfileChanged)
         onProfileChanged();

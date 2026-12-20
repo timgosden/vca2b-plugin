@@ -6,7 +6,7 @@
 #include <cmath>
 
 //==============================================================================
-void StreamResampler::prepare (double inRate, double outRate, int maxInput)
+void StreamResampler::prepare (double inRate, double outRate, int maxInput, double delayInInputSamples)
 {
     step = inRate / outRate;
     const double cutoff = 0.45 * std::min (inRate, outRate) / inRate; // cycles per input sample
@@ -29,8 +29,13 @@ void StreamResampler::prepare (double inRate, double outRate, int maxInput)
             table[(size_t) (p * taps + t)] /= (float) sum;   // unity DC gain at every phase
     }
     buf.assign ((size_t) (maxInput * 2 + 8 * halfTaps), 0.0f);
-    written = 2 * halfTaps - 1;   // primed with silence so output starts straight away
-    pos = (double) (halfTaps - 1);
+    // Primed with silence so output starts straight away. Output j reads the input at pos0 + j*step and
+    // the first real sample lands at index 'written', so the delay is written - pos0 input samples.
+    delay = std::max ((double) halfTaps, delayInInputSamples);
+    const int extra = (int) std::ceil (delay - halfTaps - 1.0e-9);
+    written = 2 * halfTaps - 1 + extra;
+    pos = (double) (halfTaps - 1) + (extra - (delay - halfTaps));
+    buf.resize (buf.size() + (size_t) extra, 0.0f);
 }
 
 void StreamResampler::push (const float* in, int n)
@@ -72,14 +77,32 @@ int StreamResampler::pull (float* out, int maxOut)
 }
 
 //==============================================================================
+void RateBridge::prepare (double hostRate, double modelRate, int maxBlock)
+{
+    const int modelBlock = (int) std::ceil (maxBlock * modelRate / hostRate) + 64;
+    up.prepare (hostRate, modelRate, maxBlock);
+    down.prepare (modelRate, hostRate, modelBlock);
+    modelBuf.assign ((size_t) modelBlock, 0.0f);
+    fifo.assign ((size_t) (maxBlock * 4 + 256), 0.0f);
+
+    // The up converter delays by halfTaps host samples. Give the down converter a delay that makes the
+    // total a whole number of host samples, then prime the FIFO with a cushion for the +-1 sample
+    // jitter between the two converters.
+    constexpr int cushion = 8;
+    const int downHost = (int) std::ceil (StreamResampler::halfTaps * hostRate / modelRate - 1.0e-9);
+    down.prepare (modelRate, hostRate, modelBlock, downHost * modelRate / hostRate);
+    latency = StreamResampler::halfTaps + downHost + cushion;
+    std::fill (fifo.begin(), fifo.end(), 0.0f);
+    count = cushion;
+}
+
+//==============================================================================
 struct NamStage::Models
 {
     juce::String name;
     std::array<std::unique_ptr<nam::DSP>, 2> dsp;
     bool resample = false;
-    std::array<StreamResampler, 2> up, down;
-    std::array<std::vector<float>, 2> modelBuf, fifo;
-    std::array<int, 2> fifoCount {};
+    std::array<RateBridge, 2> bridge;
     int latency = 0;
     float inLevelDbu = 0.0f, outLevelDbu = 0.0f;
     bool hasInLevel = false, hasOutLevel = false;
@@ -129,26 +152,10 @@ std::shared_ptr<NamStage::Models> NamStage::build (const juce::File& file, doubl
     for (int c = 0; c < 2; ++c)
     {
         m->dsp[(size_t) c]->Reset (modelRate, modelBlock);
-        m->modelBuf[(size_t) c].assign ((size_t) modelBlock, 0.0f);
         if (m->resample)
-        {
-            m->up[(size_t) c].prepare (sampleRate, modelRate, maxBlock);
-            m->down[(size_t) c].prepare (modelRate, sampleRate, modelBlock);
-        }
+            m->bridge[(size_t) c].prepare (sampleRate, modelRate, maxBlock);
     }
-
-    if (m->resample)
-    {
-        constexpr int cushion = 8;  // absorbs the +-1 sample jitter between the two converters
-        const double delay = m->up[0].getDelayInInputSamples()
-                           + m->down[0].getDelayInInputSamples() * sampleRate / modelRate;
-        m->latency = (int) std::lround (delay) + cushion;
-        for (int c = 0; c < 2; ++c)
-        {
-            m->fifo[(size_t) c].assign ((size_t) (maxBlock * 4 + 256), 0.0f);
-            m->fifoCount[(size_t) c] = cushion + (int) std::lround (delay) - (int) std::floor (delay);
-        }
-    }
+    m->latency = m->resample ? m->bridge[0].getLatencySamples() : 0;
     m->scratch.assign ((size_t) maxBlock, 0.0f);
     return m;
 }
@@ -212,9 +219,16 @@ void NamStage::process (float* const* data, int numChannels, int numSamples, flo
     const juce::SpinLock::ScopedTryLockType sl (swapLock);
     if (! sl.isLocked() || current == nullptr)
         return;
-    auto& m = *current;
-    if (numSamples > (int) m.scratch.size())
-        return;
+    const int chunk = (int) current->scratch.size();
+    for (int start = 0; start < numSamples; start += chunk)
+    {
+        float* chans[2] = { data[0] + start, numChannels > 1 ? data[1] + start : nullptr };
+        processChunk (*current, chans, numChannels, std::min (chunk, numSamples - start), dbuAtZeroDbfs);
+    }
+}
+
+void NamStage::processChunk (Models& m, float* const* data, int numChannels, int numSamples, float dbuAtZeroDbfs)
+{
 
     const float inGain = m.hasInLevel ? std::pow (10.0f, (dbuAtZeroDbfs - m.inLevelDbu) / 20.0f) : 1.0f;
     const float outGain = m.hasOutLevel ? std::pow (10.0f, (m.outLevelDbu - dbuAtZeroDbfs) / 20.0f) : 1.0f;
@@ -226,28 +240,21 @@ void NamStage::process (float* const* data, int numChannels, int numSamples, flo
         for (int i = 0; i < numSamples; ++i)
             m.scratch[(size_t) i] = x[i] * inGain;
 
+        auto& dsp = *m.dsp[cu];
         if (! m.resample)
         {
             float* in[1] = { m.scratch.data() };
             float* out[1] = { x };
-            m.dsp[cu]->process (in, out, numSamples);
+            dsp.process (in, out, numSamples);
         }
         else
         {
-            m.up[cu].push (m.scratch.data(), numSamples);
-            const int made = m.up[cu].pull (m.modelBuf[cu].data(), (int) m.modelBuf[cu].size());
-            float* io[1] = { m.modelBuf[cu].data() };
-            m.dsp[cu]->process (io, io, made);
-            m.down[cu].push (m.modelBuf[cu].data(), made);
-
-            auto& f = m.fifo[cu];
-            int& count = m.fifoCount[cu];
-            count += m.down[cu].pull (f.data() + count, (int) f.size() - count);
-            const int take = std::min (count, numSamples);
-            std::copy (f.begin(), f.begin() + take, x);
-            std::fill (x + take, x + numSamples, 0.0f);
-            std::copy (f.begin() + take, f.begin() + count, f.begin());
-            count -= take;
+            std::copy (m.scratch.begin(), m.scratch.begin() + numSamples, x);
+            m.bridge[cu].process (x, numSamples, [&dsp] (float* buf, int n)
+            {
+                float* io[1] = { buf };
+                dsp.process (io, io, n);
+            });
         }
 
         for (int i = 0; i < numSamples; ++i)

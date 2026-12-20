@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.22)
+cmake_minimum_required(VERSION 3.24)
 project(VCA2B VERSION 0.1.0)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -30,15 +30,21 @@ else()
 endif()
 
 file(GLOB NAM_SOURCES "${nam_SOURCE_DIR}/NAM/*.cpp" "${nam_SOURCE_DIR}/NAM/wavenet/*.cpp" "${nam_SOURCE_DIR}/NAM/standard/a2/*.cpp")
-add_library(nam_core STATIC ${NAM_SOURCES})
-target_include_directories(nam_core SYSTEM PUBLIC
+add_library(nam_headers INTERFACE)
+target_include_directories(nam_headers SYSTEM INTERFACE
     "${nam_SOURCE_DIR}"
     "${nam_SOURCE_DIR}/NAM"
     "${nam_SOURCE_DIR}/Dependencies"
     "${nam_SOURCE_DIR}/Dependencies/nlohmann"
     "${nam_SOURCE_DIR}/Dependencies/eigen")
-target_compile_definitions(nam_core PUBLIC NAM_SAMPLE_FLOAT NOMINMAX)
+target_compile_definitions(nam_headers INTERFACE NAM_SAMPLE_FLOAT NOMINMAX)
+
+# NAM registers its model architectures from static initialisers, so the whole archive must be
+# linked or the linker drops them ("No config parser registered for architecture").
+add_library(nam_core STATIC ${NAM_SOURCES})
+target_link_libraries(nam_core PUBLIC nam_headers)
 set_target_properties(nam_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set(NAM_LINK "$<LINK_LIBRARY:WHOLE_ARCHIVE,nam_core>")
 if(NOT MSVC)
     target_compile_options(nam_core PRIVATE -O3 -w)
 endif()
@@ -46,7 +52,7 @@ endif()
 # The compressor model itself: plain C++, shared by the plugin and the offline tools.
 add_library(vca2b_model STATIC Source/Vca2bModel.cpp)
 target_include_directories(vca2b_model PUBLIC Source)
-target_link_libraries(vca2b_model PUBLIC nam_core)
+target_link_libraries(vca2b_model PUBLIC nam_headers)
 set_target_properties(vca2b_model PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(NOT DEFINED VCA2B_FORMATS)
@@ -88,6 +94,7 @@ target_compile_definitions(VCA2B PUBLIC
 target_link_libraries(VCA2B
     PRIVATE
         vca2b_model
+        ${NAM_LINK}
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
@@ -100,7 +107,12 @@ if(VCA2B_BUILD_TOOLS)
     juce_add_console_app(VCA2BShot PRODUCT_NAME "VCA2BShot")
     target_sources(VCA2BShot PRIVATE Tools/Shot.cpp ${VCA2B_PLUGIN_SOURCES})
     target_compile_definitions(VCA2BShot PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Build_Standalone=0)
-    target_link_libraries(VCA2BShot PRIVATE vca2b_model juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+    target_link_libraries(VCA2BShot PRIVATE vca2b_model ${NAM_LINK} juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+
+    juce_add_console_app(VCA2BTest PRODUCT_NAME "VCA2BTest")
+    target_sources(VCA2BTest PRIVATE Tools/ProcessorTest.cpp ${VCA2B_PLUGIN_SOURCES})
+    target_compile_definitions(VCA2BTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(VCA2BTest PRIVATE vca2b_model ${NAM_LINK} juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 
     add_executable(vca2b-render Tools/Render.cpp)
     target_link_libraries(vca2b-render PRIVATE vca2b_model)

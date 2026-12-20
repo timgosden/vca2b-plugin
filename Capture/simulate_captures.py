@@ -19,6 +19,8 @@ plan = json.load(open(os.path.join(here, "capture_passes.json")))
 rng = np.random.default_rng(1)
 lat, iface = 211, 10 ** (-0.6 / 20)
 for p in plan["passes"]:
+    if p.get("nam"):
+        continue
     s = {k: p.get(k, v) for k, v in plan["defaults"].items()}
     if p.get("loopback"):
         y = dry.copy()

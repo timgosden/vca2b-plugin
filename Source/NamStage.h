@@ -15,18 +15,48 @@ namespace nam { class DSP; }
 class StreamResampler
 {
 public:
-    void prepare (double inRate, double outRate, int maxInput);
+    // delayInInputSamples >= halfTaps sets an exact (fractional) delay through the converter.
+    void prepare (double inRate, double outRate, int maxInput, double delayInInputSamples = halfTaps);
     void push (const float* in, int n);
     int pull (float* out, int maxOut);          // produces as many samples as the input allows
-    double getDelayInInputSamples() const { return halfTaps; }
+    double getDelayInInputSamples() const { return delay; }
+    static constexpr int halfTaps = 16;
 
 private:
-    static constexpr int halfTaps = 16;
     static constexpr int phases = 256;
+    double delay = halfTaps;
     std::vector<float> table;                    // (phases + 1) * 2 * halfTaps
     std::vector<float> buf;
     int written = 0;
     double pos = 0.0, step = 1.0;
+};
+
+// Host rate -> model rate -> host rate, with a fixed whole-sample latency.
+class RateBridge
+{
+public:
+    void prepare (double hostRate, double modelRate, int maxBlock);
+    int getLatencySamples() const { return latency; }
+    // Runs 'middle' on the model-rate samples (in place) and writes exactly n host-rate samples back to x.
+    template <typename Fn>
+    void process (float* x, int n, Fn&& middle)
+    {
+        up.push (x, n);
+        const int made = up.pull (modelBuf.data(), (int) modelBuf.size());
+        middle (modelBuf.data(), made);
+        down.push (modelBuf.data(), made);
+        count += down.pull (fifo.data() + count, (int) fifo.size() - count);
+        const int take = std::min (count, n);
+        std::copy (fifo.begin(), fifo.begin() + take, x);
+        std::fill (x + take, x + n, 0.0f);
+        std::copy (fifo.begin() + take, fifo.begin() + count, fifo.begin());
+        count -= take;
+    }
+
+private:
+    StreamResampler up, down;
+    std::vector<float> modelBuf, fifo;
+    int count = 0, latency = 0;
 };
 
 class NamStage
@@ -48,6 +78,7 @@ public:
 
 private:
     struct Models;
+    void processChunk (Models& m, float* const* data, int numChannels, int numSamples, float dbuAtZeroDbfs);
     std::shared_ptr<Models> build (const juce::File& file, double sampleRate, int maxBlock, juce::String& error);
 
     std::shared_ptr<Models> current;

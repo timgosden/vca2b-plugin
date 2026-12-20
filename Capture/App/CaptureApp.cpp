@@ -17,6 +17,7 @@ struct Pass
 {
     juce::String id, what, sweep;
     bool loopback = false;
+    bool nam = false;               // plays the standard NAM training input instead of the test signal
     juce::NamedValueSet settings;   // threshold ratio attack release output mode preset limiter
 };
 
@@ -32,6 +33,7 @@ static std::vector<Pass> loadPasses()
         pass.what = p.getProperty ("what", {}).toString();
         pass.sweep = p.getProperty ("sweep", {}).toString();
         pass.loopback = (bool) p.getProperty ("loopback", false);
+        pass.nam = (bool) p.getProperty ("nam", false);
         if (defaults != nullptr)
             for (const auto& kv : defaults->getProperties())
                 pass.settings.set (kv.name, p.hasProperty (kv.name) ? p.getProperty (kv.name, {}) : kv.value);
@@ -392,6 +394,7 @@ private:
         signalRate = reader->sampleRate;
         rig.signal.setSize (1, (int) reader->lengthInSamples);
         reader->read (&rig.signal, 0, (int) reader->lengthInSamples, 0, true, false);
+        testSignal.makeCopyOf (rig.signal);
 
         const auto meta = juce::JSON::parse (juce::String::fromUTF8 (BinaryData::VCA2Bcapturesignal_json, BinaryData::VCA2Bcapturesignal_jsonSize));
         for (const auto& s : *meta.getProperty ("sections", {}).getArray())
@@ -517,11 +520,65 @@ private:
             statusLabel.setText ("Please set the audio device to 48 kHz (Back > device settings).", juce::dontSendNotification);
             return;
         }
+        const auto& p = passes[(size_t) current];
+        if (p.nam)
+        {
+            if (namInput.getNumSamples() == 0)
+            {
+                chooseNamInput();
+                return;
+            }
+            rig.signal.makeCopyOf (namInput);
+        }
+        else
+            rig.signal.makeCopyOf (testSignal);
+
         rig.start ((int) (1.5 * signalRate));
         recordButton.setEnabled (false);
         skipButton.setEnabled (false);
         backButton.setEnabled (false);
         statusLabel.setText ("Recording... hands off the knobs.", juce::dontSendNotification);
+    }
+
+    // Asks for the NAM trainer's standard input.wav (48 kHz), then starts the pass.
+    void chooseNamInput()
+    {
+        statusLabel.setText ("Choose the NAM training file input.wav (from the NAM trainer download page).", juce::dontSendNotification);
+        chooser = std::make_unique<juce::FileChooser> ("Choose the NAM training input.wav", juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Downloads"), "*.wav");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+        {
+            const auto file = fc.getResult();
+            if (! file.existsAsFile())
+                return;
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (file));
+            if (reader == nullptr || std::abs (reader->sampleRate - signalRate) > 1.0 || reader->lengthInSamples < (juce::int64) signalRate
+                || reader->lengthInSamples > (juce::int64) (signalRate * 600.0))
+            {
+                statusLabel.setText ("That file isn't a 48 kHz NAM input file. Please choose input.wav from the NAM trainer.", juce::dontSendNotification);
+                return;
+            }
+            namInput.setSize (1, (int) reader->lengthInSamples);
+            reader->read (&namInput, 0, (int) reader->lengthInSamples, 0, true, false);
+            record();
+        });
+    }
+
+    // Round trip latency from an earlier good pass through the unit (pass 01 first), or -1.
+    int knownLatency() const
+    {
+        int best = -1;
+        if (auto* o = results.getDynamicObject())
+            for (const auto& kv : o->getProperties())
+                if ((bool) kv.value.getProperty ("ok", false) && (int) kv.value.getProperty ("latency_samples", -1) >= 0
+                    && ! (bool) kv.value.getProperty ("nam", false))
+                {
+                    const int lat = (int) kv.value.getProperty ("latency_samples", -1);
+                    if (kv.name.toString() == "pass-01") return lat;
+                    if (best < 0) best = lat;
+                }
+        return best;
     }
 
     void timerCallback() override
@@ -576,29 +633,31 @@ private:
         const auto& p = passes[(size_t) current];
 
         float confidence = 0.0f;
-        const int latency = findLatency (rig.take, confidence);
+        const int latency = p.nam ? knownLatency() : findLatency (rig.take, confidence);
         const float peak = rig.take.getMagnitude (0, 0, rig.take.getNumSamples());
         const float peakDb = juce::Decibels::gainToDecibels (peak, -120.0f);
 
         juce::String problem;
         if (peakDb < -50.0f) problem = "Nothing came back. Check the cables, the input choice and that the unit is switched on.";
         else if (peakDb > -0.3f) problem = "The return clipped. Turn the interface input gain down (or the LCA output) and redo this pass.";
+        else if (latency < 0 && p.nam) problem = "Record pass 01 first, so the app knows the round trip delay, then redo this pass.";
         else if (latency < 0) problem = "Couldn't find the start marker in the return. Check the wiring and redo this pass.";
+        else if (p.nam && latency + namInput.getNumSamples() > rig.take.getNumSamples()) problem = "The round trip delay is too long. Redo pass 01, then this pass.";
+
+        if (p.nam && problem.isEmpty())
+        {
+            // The trainer wants the output exactly as long as the input and lined up with it.
+            juce::AudioBuffer<float> aligned (1, namInput.getNumSamples());
+            aligned.copyFrom (0, 0, rig.take, 0, latency, namInput.getNumSamples());
+            writeWav (folder.getChildFile ("nam-output.wav"), aligned);
+            writeWav (folder.getChildFile ("nam-input.wav"), namInput);
+        }
 
         // save the take regardless, so nothing is lost
         auto file = doneFile (p);
         if (problem.isNotEmpty())
             file = file.getSiblingFile ("pass-" + p.id + " (problem).wav");
-        file.deleteFile();
-        juce::WavAudioFormat wav;
-        if (auto* out = file.createOutputStream().release())
-        {
-            std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (out, signalRate, 1, 24, {}, 0));
-            if (writer != nullptr)
-                writer->writeFromAudioSampleBuffer (rig.take, 0, rig.take.getNumSamples());
-            else
-                delete out;
-        }
+        writeWav (file, rig.take);
         results.getDynamicObject()->setProperty ("pass-" + p.id,
             juce::var (new juce::DynamicObject()));
         if (auto* o = results.getDynamicObject()->getProperty ("pass-" + p.id).getDynamicObject())
@@ -606,6 +665,7 @@ private:
             o->setProperty ("latency_samples", latency);
             o->setProperty ("peak_dbfs", peakDb);
             o->setProperty ("ok", problem.isEmpty());
+            o->setProperty ("nam", p.nam);
         }
         writeSessionFiles();
         passList.repaint();
@@ -623,6 +683,20 @@ private:
         }
         else
             statusLabel.setText (msg + "\nAll done! Thank you. Tell Claude the captures are in " + folder.getFullPathName(), juce::dontSendNotification);
+    }
+
+    void writeWav (const juce::File& file, const juce::AudioBuffer<float>& buffer) const
+    {
+        file.deleteFile();
+        juce::WavAudioFormat wav;
+        if (auto* out = file.createOutputStream().release())
+        {
+            std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (out, signalRate, 1, 24, {}, 0));
+            if (writer != nullptr)
+                writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+            else
+                delete out;
+        }
     }
 
     void writeSessionFiles()
@@ -656,6 +730,8 @@ private:
     juce::var session { new juce::DynamicObject() }, results { new juce::DynamicObject() };
 
     std::unique_ptr<juce::AudioDeviceSelectorComponent> selector;
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::AudioBuffer<float> testSignal, namInput;
     juce::Label outLabel, inLabel, levelLabel, folderLabel, wiringLabel;
     juce::ComboBox outBox, inBox;
     juce::Slider levelSlider;

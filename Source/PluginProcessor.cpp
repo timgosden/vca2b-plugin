@@ -86,6 +86,15 @@ void Vca2bProcessor::parameterChanged (const juce::String& id, float value)
     }
     if (id == ParamIds::colour)
         updateLatency();
+    if (id == ParamIds::follow && value > 0.5f && ! followingNow)
+    {
+        const juce::ScopedValueSetter<bool> svs (followingNow, true);
+        for (auto* name : channelParams)
+            if (juce::String (name) != "bypass")
+                if (auto* src = params.getParameter (ParamIds::ch (0, name)))
+                    if (auto* dst = params.getParameter (ParamIds::ch (1, name)))
+                        dst->setValueNotifyingHost (src->getValue());
+    }
     settingsDirty = true;
 }
 
@@ -105,7 +114,8 @@ void Vca2bProcessor::pushSettings()
         s.usePreset = get (ParamIds::ch (c, "mode")) > 0.5f;
         s.limiterDial = get (ParamIds::ch (c, "limiter"));
         s.link = (int) get (ParamIds::ch (c, "link"));
-        s.bypass = get (ParamIds::ch (c, "bypass")) > 0.5f;
+        bypassed[(size_t) c] = get (ParamIds::ch (c, "bypass")) > 0.5f;
+        s.bypass = false;   // bypass is done outside the engine as a true, latency-matched bypass
         engine.setSettings (c, s);
     }
     engine.setDbuAtZeroDbfs (-get (ParamIds::cal));
@@ -119,6 +129,10 @@ void Vca2bProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     oversampling->initProcessing ((size_t) samplesPerBlock);
     engine.prepare (sampleRate * 2.0);
     nam.prepare (sampleRate, samplesPerBlock);
+    dryBuffer.setSize (2, samplesPerBlock);
+    dryDelay.prepare ({ sampleRate, (juce::uint32) samplesPerBlock, 2 });
+    dryDelay.setMaximumDelayInSamples (16384);
+    dryDelay.reset();
     settingsDirty = true;
     updateLatency();
 }
@@ -127,7 +141,9 @@ void Vca2bProcessor::updateLatency()
 {
     const bool namOn = (int) *params.getRawParameterValue (ParamIds::colour) == 1 && nam.isLoaded();
     const float os = oversampling != nullptr ? oversampling->getLatencyInSamples() : 0.0f;
-    setLatencySamples ((int) std::lround (os) + (namOn ? nam.getLatencySamples() : 0));
+    const int latency = (int) std::lround (os) + (namOn ? nam.getLatencySamples() : 0);
+    dryDelay.setDelay ((float) latency);
+    setLatencySamples (latency);
 }
 
 void Vca2bProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -142,33 +158,66 @@ void Vca2bProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     const int colour = (int) *params.getRawParameterValue (ParamIds::colour);
     const float dbuAt0 = -params.getRawParameterValue (ParamIds::cal)->load();
 
-    if (! power)
-    {
-        for (int c = 0; c < 2; ++c) { meterGr[(size_t) c] = 0.0f; meterLim[(size_t) c] = false; }
-        return;   // switched off = signal passes untouched
-    }
-
     if (settingsDirty)
         pushSettings();
 
-    const juce::ScopedTryLock tl (profileLock);
-    if (! tl.isLocked())
-        return;
-
-    if (colour == 1)
-        nam.process (buffer.getArrayOfWritePointers(), numCh, buffer.getNumSamples(), dbuAt0);
-    engine.setTubeColour (colour == 0);
-
-    juce::dsp::AudioBlock<float> block (buffer.getArrayOfWritePointers(), (size_t) numCh, (size_t) buffer.getNumSamples());
-    auto up = oversampling->processSamplesUp (block);
-    float* chans[2] = { up.getChannelPointer (0), numCh > 1 ? up.getChannelPointer (1) : nullptr };
-    engine.process (chans, numCh, (int) up.getNumSamples());
-    oversampling->processSamplesDown (block);
+    // Hosts may hand over bigger blocks than announced; the oversampler is sized for maxBlock.
+    for (int start = 0; start < buffer.getNumSamples(); start += maxBlock)
+    {
+        const int n = std::min (maxBlock, buffer.getNumSamples() - start);
+        float* chans[2] = { buffer.getWritePointer (0, start), numCh > 1 ? buffer.getWritePointer (1, start) : nullptr };
+        processChunk (chans, numCh, n, power, colour, dbuAt0);
+    }
 
     for (int c = 0; c < 2; ++c)
     {
-        meterGr[(size_t) c] = c < numCh ? engine.getGainReductionDb (c) : 0.0f;
-        meterLim[(size_t) c] = c < numCh && engine.isLimiting (c);
+        const bool out = c >= numCh || ! power || bypassed[(size_t) c];
+        meterGr[(size_t) c] = out ? 0.0f : engine.getGainReductionDb (c);
+        meterLim[(size_t) c] = ! out && engine.isLimiting (c);
+    }
+}
+
+void Vca2bProcessor::processChunk (float* const* chans, int numCh, int n, bool power, int colour, float dbuAt0)
+{
+    for (int c = 0; c < numCh; ++c)
+        dryBuffer.copyFrom (c, 0, chans[c], n);
+
+    bool processed = false;
+    {
+        const juce::ScopedTryLock tl (profileLock);
+        if (tl.isLocked())
+        {
+            if (colour == 1)
+                nam.process (chans, numCh, n, dbuAt0);
+            engine.setTubeColour (colour == 0);
+
+            juce::dsp::AudioBlock<float> block (chans, (size_t) numCh, (size_t) n);
+            auto up = oversampling->processSamplesUp (block);
+            float* upChans[2] = { up.getChannelPointer (0), numCh > 1 ? up.getChannelPointer (1) : nullptr };
+            engine.process (upChans, numCh, (int) up.getNumSamples());
+            oversampling->processSamplesDown (block);
+            processed = true;
+        }
+    }
+
+    // True bypass (per channel, and the power switch): the untouched input, delayed by the reported
+    // latency so switching never shifts timing, crossfaded over 10 ms like the unit's clickless relay.
+    const float step = (float) (1.0 / (0.01 * hostRate));
+    for (int c = 0; c < numCh; ++c)
+    {
+        const auto cu = (size_t) c;
+        const float target = (! power || bypassed[cu]) ? 1.0f : 0.0f;
+        const float* dry = dryBuffer.getReadPointer (c);
+        float* out = chans[c];
+        for (int i = 0; i < n; ++i)
+        {
+            dryDelay.pushSample (c, dry[i]);
+            const float d = dryDelay.popSample (c);
+            if (bypassMix[cu] != target)
+                bypassMix[cu] = target > bypassMix[cu] ? std::min (target, bypassMix[cu] + step) : std::max (target, bypassMix[cu] - step);
+            const float wet = processed ? out[i] : d;
+            out[i] = wet + bypassMix[cu] * (d - wet);
+        }
     }
 }
 

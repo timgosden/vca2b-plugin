@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fits a VCA-2B profile (knob laws, knee, timings, tube colour) to captures made with VCA2B Capture.
+"""Fits a VCA-2B profile (knob laws, timings, tube colour) to captures made with VCA2B Capture.
 
     python3 fit_profile.py "<capture folder>" [--out profile.json] [--render path/to/vca2b-render]
 
@@ -14,19 +14,34 @@ from scipy.optimize import least_squares, minimize
 
 # ----------------------------------------------------------------------------- helpers
 
-def knee_curve(over, knee, slope):
-    over = np.asarray(over, float)
-    if knee <= 0.01:
-        return np.where(over > 0, slope * over, 0.0)
-    h = 0.5 * knee
-    return np.where(over <= -h, 0.0, np.where(over < h, slope * (over + h) ** 2 / (2 * knee), slope * over))
+# Side chain law from the TE151-44 schematic (same as Source/Vca2bModel.cpp):
+#   control steps v = gain * (A / T0 - 1), clipped at 0;  GR dB = curve(v)
+# with gain set by the ratio and T0 placed so the threshold reads the 1 dB GR point.
+CONTROL_CURVE = [0.0, 0.5, 1.0, 1.5, 2.5, 3.5, 5.5, 8.0, 11.0, 15.0, 20.0]
 
-def one_db_point(slope, knee):
-    if slope <= 1e-4:
-        return 0.0
-    if knee > 0.01 and slope * knee * 0.5 >= 1.0:
-        return np.sqrt(2 * knee / slope) - 0.5 * knee
-    return 1.0 / slope
+def curve(v, cc=CONTROL_CURVE):
+    v = np.asarray(v, float)
+    last = len(cc) - 1
+    ext = cc[-1] + (v - last) * (cc[-1] - cc[-2])
+    return np.where(v <= 0, 0.0, np.where(v >= last, ext, np.interp(v, np.arange(len(cc)), cc)))
+
+def steps_for_db(d, cc=CONTROL_CURVE):
+    lo, hi = 0.0, 1.0
+    while curve(hi, cc) < d and hi < 1000:
+        hi *= 2
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        if curve(mid, cc) < d: lo = mid
+        else: hi = mid
+    return 0.5 * (lo + hi)
+
+def law_gr(lout_dbu, threshold_dbu, ratio, cc=CONTROL_CURVE):
+    """Static gain reduction for an output (cell) level, by the side chain law."""
+    gain = max(0.0, ratio - 1.0) / ((cc[1] - cc[0]) * 0.11512925)
+    if gain <= 1e-6:
+        return np.zeros_like(np.asarray(lout_dbu, float))
+    t0 = threshold_dbu - 20 * np.log10(1 + steps_for_db(1.0, cc) / gain)
+    return curve(gain * (10 ** ((np.asarray(lout_dbu, float) - t0) / 20) - 1), cc)
 
 def tone_amp(x, sr, f, t0, t1):
     a, b = int(t0 * sr), int(t1 * sr)
@@ -112,35 +127,23 @@ def time_constants(gr, b):
     res["release_s"] = float(np.median(good)) if good else None
     return res
 
-def fit_static(points, ref_gain_db, slope_fixed=None, knee_fixed=None):
+def fit_static(points, ref_gain_db, ratio_fixed=None):
     lin = np.array([p["in_dbfs"] for p in points]) + DBU
     gr = ref_gain_db - (np.array([p["out_dbfs"] for p in points]) - np.array([p["in_dbfs"] for p in points]))
     lout = lin - gr
     if gr.max() < 1.0:
         return None
     # ignore quiet steps still recovering from earlier gain reduction (only the top of the curve matters)
-    keep = lin > lin[np.argmax(gr > 1.0)] - 15.0 if (gr > 1.0).any() else np.ones_like(lin, bool)
+    keep = lin > lin[np.argmax(gr > 1.0)] - 15.0
     lin, gr, lout = lin[keep], gr[keep], lout[keep]
-    if knee_fixed is not None and slope_fixed is None:
-        def r2(v):
-            return knee_curve(lout - v[0], knee_fixed, abs(v[1])) - gr
-        r = least_squares(r2, [lout[np.argmax(gr > 1.0)], 3.0], bounds=([-40, 0.2], [40, 40]))
-        tc, s = r.x
-        return dict(threshold_dbu=float(tc + one_db_point(s, knee_fixed)), ratio=float(s + 1), knee_db=float(knee_fixed),
-                    rms_error_db=float(np.sqrt(np.mean(r.fun ** 2))))
-    def resid(v):
-        tc, s, w = v if slope_fixed is None else (v[0], slope_fixed, v[1])
-        return knee_curve(lout - tc, abs(w), abs(s)) - gr
-    if slope_fixed is None:
-        x0 = [lout[np.argmax(gr > 1.0)], 3.0, 4.0]
-        r = least_squares(resid, x0, bounds=([-40, 0.2, 0.0], [40, 40, 20]))
-        tc, s, w = r.x
+    t_start = float(lout[np.argmax(gr > 1.0)])
+    if ratio_fixed is None:
+        r = least_squares(lambda v: law_gr(lout, v[0], v[1]) - gr, [t_start, 3.0], bounds=([-40, 1.05], [40, 60]))
+        t, ratio = r.x
     else:
-        x0 = [lout[np.argmax(gr > 1.0)], 2.0]
-        r = least_squares(resid, x0, bounds=([-40, 0.0], [40, 20]))
-        (tc, w), s = r.x, slope_fixed
-    return dict(threshold_dbu=float(tc + one_db_point(s, w)), ratio=float(s + 1), knee_db=float(w),
-                rms_error_db=float(np.sqrt(np.mean(r.fun ** 2))))
+        r = least_squares(lambda v: law_gr(lout, v[0], ratio_fixed) - gr, [t_start], bounds=([-40], [40]))
+        t, ratio = r.x[0], ratio_fixed
+    return dict(threshold_dbu=float(t), ratio=float(ratio), rms_error_db=float(np.sqrt(np.mean(r.fun ** 2))))
 
 # ----------------------------------------------------------------------------- main
 
@@ -169,6 +172,8 @@ def main():
     defaults = plan["defaults"]
     passes = []
     for p in plan["passes"]:
+        if p.get("nam"):
+            continue   # the NAM pass plays the NAM trainer's own file; train it with the NAM trainer
         path = os.path.join(F, f"pass-{p['id']}.wav")
         if not os.path.exists(path):
             print(f"pass {p['id']}: missing, skipped")
@@ -203,13 +208,13 @@ def main():
             continue
         pts = staircase_points(dry, q["y"], meta)
         lim_only = "limiter" in q["sweep"]
-        st = fit_static(pts, unit_db, slope_fixed=19.0 if lim_only else None)
+        st = fit_static(pts, unit_db, ratio_fixed=20.0 if lim_only else None)
         gr, b = gr_envelope(dry, q["y"], meta, unit_db)
         tc = time_constants(gr, b)
         q.update(points=pts, static=st, times=tc, gr=gr)
         report["passes"][q["id"]] = dict(settings=q["settings"], static=st, times=tc)
         if st:
-            print(f"pass {q['id']}: T {st['threshold_dbu']:+.1f} dBu  R {st['ratio']:.2f}  knee {st['knee_db']:.1f}  "
+            print(f"pass {q['id']}: T {st['threshold_dbu']:+.1f} dBu  R {st['ratio']:.2f}  "
                   f"att {tc['attack_ms']}  rel {tc['release_s']}")
 
     # ------------------------------------------------------------------ build the profile
@@ -224,16 +229,6 @@ def main():
         pts.sort()
         return pts if len(pts) >= 2 else None
 
-    # The knee is only well defined at higher ratios; take it from those passes, then refit every
-    # compressor pass with that knee so the threshold and ratio laws are consistent.
-    knees = [q["static"]["knee_db"] for q in passes if q.get("static") and "limiter" not in q["sweep"]
-             and float(q["settings"]["ratio"]) >= 5 and q["settings"].get("mode") == "manual"]
-    if knees:
-        prof["knee_db"] = float(np.median(knees))
-        for q in passes:
-            if q.get("static") and "limiter" not in q["sweep"]:
-                q["static"] = fit_static(q["points"], unit_db, knee_fixed=prof["knee_db"])
-                report["passes"][q["id"]]["static"] = q["static"]
     t = table("threshold", "threshold", lambda q: q["static"]["threshold_dbu"])
     if t: prof["threshold_dbu"] = [[0.0, 40.0]] + [[max(0.01, d), v] for d, v in t]
     t = table("ratio", "ratio", lambda q: q["static"]["ratio"])
@@ -247,22 +242,30 @@ def main():
     lims = [q for q in passes if q.get("static") and "limiter" in q["sweep"]]
     if lims:
         prof["limiter"] = {
-            "knee_db": float(np.median([q["static"]["knee_db"] for q in lims])),
             "attack_ms": float(np.median([q["times"]["attack_ms"] for q in lims if q["times"]["attack_ms"]] or [0.6])),
             "release_s": float(np.median([q["times"]["release_s"] for q in lims if q["times"]["release_s"]] or [0.5])),
         }
 
     # Tube colour: 2nd harmonic of the gain cell against gain reduction, from every compressing step
-    xs, ys = [], []
+    # (amplitude A at the cell: H2/H1 = h2*A/2, H3/H1 = h3*A^2/4)
+    xs, y2, y3 = [], [], []
     for q in passes:
         for p in q.get("points", []):
             lout = p["out_dbfs"] + DBU - unit_db
             g = unit_db - (p["out_dbfs"] - p["in_dbfs"])
-            if -12 < lout < 16 and p["h2"] > 1e-5:
-                xs.append(max(0.0, g)); ys.append(2 * p["h2"] / 10 ** (lout / 20))
+            A = 10 ** (lout / 20)
+            if -12 < lout < 16 and p["h2"] > 1e-6:
+                xs.append(max(0.0, g)); y2.append(2 * p["h2"] / A); y3.append(4 * p["h3"] / A ** 2)
     if len(xs) > 10:
-        k, c = np.polyfit(xs, ys, 1)
-        prof["colour"] = {"cell_h2": float(max(0.0, c)), "cell_h2_per_db": float(max(0.0, k))}
+        k2, c2 = np.polyfit(xs, y2, 1)
+        k3, c3 = np.polyfit(xs, y3, 1)
+        # The output stage adds its own 2nd (asymmetry a/clip) and 3rd (tanh, 1/(3 clip^2)) at the
+        # same level whatever the gain reduction; take those off so only the gain cell's share is left.
+        clip = 10 ** (26.0 / 20)
+        c2 -= 0.01 / clip
+        c3 -= 1.0 / (3 * clip ** 2)
+        prof["colour"] = {"cell_h2": float(max(0.0, c2)), "cell_h2_per_db": float(max(0.0, k2)),
+                          "cell_h3": float(max(0.0, c3)), "cell_h3_per_db": float(max(0.0, k3))}
 
     # Presets: attack and release per preset; programme-dependent ones refined with the model if available
     presets = []
@@ -277,6 +280,7 @@ def main():
         prof["presets"] = [{k: v for k, v in p.items() if not k.startswith("_")} for p in presets]
 
     if args.render:
+        refine_static(args.render, prof, passes, dry, meta, unit_db)
         refine_times(args.render, prof, passes, dry, meta, unit_db)
         refine_presets(args.render, prof, passes, dry, meta, unit_db)
         report["model_check"] = model_check(args.render, prof, passes, dry, meta, unit_db)
@@ -312,6 +316,33 @@ def model_check(binary, prof, passes, dry, meta, unit_db):
             res[q["id"]] = float(np.sqrt(np.mean((gm - q["gr"]) ** 2)))
             print(f"model check pass {q['id']}: GR envelope error {res[q['id']]:.2f} dB rms")
     return res
+
+def refine_static(binary, prof, passes, dry, meta, unit_db):
+    """Moves each threshold and ratio table point so the model's staircase matches the take.
+    The detector averages the rectified signal through the attack/release network, so the
+    analytic fit (which assumes a peak detector) is only the starting point."""
+    from scipy.optimize import minimize_scalar
+    with tempfile.TemporaryDirectory() as tmp:
+        dp = os.path.join(tmp, "dry.wav"); sf.write(dp, dry, SR, subtype="FLOAT")
+        for key, sweep, log in (("threshold_dbu", "threshold", False), ("ratio", "ratio", True), ("limiter_threshold_dbu", "limiter", False)):
+            if key not in prof:
+                continue
+            for i, (dial, val) in enumerate(prof[key]):
+                q = next((x for x in passes if sweep in x["sweep"].split(",") and x.get("points") and x.get("static")
+                          and abs(max(0.01, float(x["settings"][sweep])) - dial) < 1e-6 and x["settings"]["mode"] == "manual"), None)
+                if q is None:
+                    continue
+                want = np.array([p["out_dbfs"] for p in q["points"]])
+                def cost(u):
+                    trial = json.loads(json.dumps(prof)); trial[key][i][1] = float(np.exp(u) if log else u)
+                    y = render(binary, trial, q["settings"], dp, tmp) * 10 ** (unit_db / 20)
+                    got = np.array([p["out_dbfs"] for p in staircase_points(dry, y, meta)])
+                    return float(np.mean((got - want) ** 2))
+                u0 = np.log(val) if log else val
+                span = 0.4 if log else 4.0
+                r = minimize_scalar(cost, bounds=(u0 - span, u0 + span), method="bounded", options={"xatol": 0.01 if log else 0.05, "maxiter": 14})
+                prof[key][i][1] = float(np.exp(r.x) if log else r.x)
+                print(f"{key} dial {dial}: {val:.3g} -> {prof[key][i][1]:.3g} (err {np.sqrt(r.fun):.2f} dB)")
 
 def refine_times(binary, prof, passes, dry, meta, unit_db):
     """Adjusts each measured attack and release table point so the model's envelope matches the take."""

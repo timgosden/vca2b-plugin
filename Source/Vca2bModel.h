@@ -2,9 +2,19 @@
 //
 // Signal path per channel (after the manual):
 //   input transformer -> tube gain cell (one dual triode) -> output gain -> tube output stage -> output transformer
-// The side chain listens AFTER the gain cell (feedback design), so the threshold is referenced
-// to the output level. Compressor and limiter control signals are summed, routed through the
-// link bus (the most-compressing channel wins) and drive the gain cell.
+// From the service schematics (TE151-42 amplifier, TE151-44 side chain):
+//  - Gain cell: two ECC81 halves in push-pull, grids biased by the control voltage through the input
+//    transformer's split secondaries (balanced variable-mu). Even harmonics cancel; odd order grows
+//    with gain reduction.
+//  - The side chain taps the TOP of the output gain pot, i.e. after the gain cell and before the
+//    makeup gain (feedback design; makeup is outside the loop).
+//  - Precision full-wave rectifier (no smoothing) -> threshold pot scales it, a fixed offset is
+//    subtracted, the ratio pot sets the gain of what is left -> attack/release RC (manual or preset
+//    networks). So the control voltage grows LINEARLY with signal amplitude above threshold.
+//  - Limiter: same rectified signal, its own threshold and fixed 20:1 gain into a peak detector.
+//  - Compressor and limiter control voltages are diode-ORed (the larger wins), as is the link bus.
+//  - Control amp shapes the voltage into gain reduction; the LED meter (LM3914, linear steps) is
+//    labelled 0, .5, 1, 1.5, 2.5, 3.5, 5.5, 8, 11, 15, 20 dB, which gives that curve.
 //
 // Plain C++ (no JUCE) so the same code runs in the plugin, the offline render tool and the fitter.
 #pragma once
@@ -71,19 +81,21 @@ struct Profile
     DialTable releaseS     { { { 0.0f, 0.07f }, { 10.0f, 2.0f } }, true };
     DialTable limThresholdDbu { { { 0.0f, 40.0f }, { 0.01f, 20.0f }, { 10.0f, 0.0f } }, false };
 
-    float kneeDb = 6.0f;            // width of the soft knee around the threshold
-    float detectorOffsetDb = 0.0f;  // correction between peak detector and the dBu calibration
-    float rectifierMs = 20.0f;      // droop of the side chain's peak rectifier (ripple smoothing)
+    // Gain reduction (dB) at equal steps of the control voltage (0.5 V per step, 5 V = 20 dB).
+    std::vector<float> controlCurve { 0.0f, 0.5f, 1.0f, 1.5f, 2.5f, 3.5f, 5.5f, 8.0f, 11.0f, 15.0f, 20.0f };
+    float detectorOffsetDb = 0.0f;  // trims where the rectified level meets the threshold
 
     float limRatio = 20.0f;
-    float limKneeDb = 1.5f;
     float limAttackMs = 0.6f;
     float limReleaseS = 0.5f;
 
     // Tube colour. Amplitudes are in "dBu volts": a sine peaking at 1.0 reads 0 dBu.
-    float cellH2 = 7.0e-4f;          // 2nd harmonic coefficient of the gain cell at 0 dB GR
-    float cellH2PerDb = 2.5e-4f;     // extra 2nd harmonic per dB of gain reduction (bias moves)
-    float cellH3 = 0.0f;
+    // The gain cell is a balanced (push-pull) dual triode with balance trims, so odd order dominates
+    // and grows as the bias moves with gain reduction; residual imbalance leaves a little 2nd.
+    float cellH2 = 2.0e-4f;          // 2nd harmonic coefficient at 0 dB GR (imbalance)
+    float cellH2PerDb = 0.5e-4f;     // extra 2nd per dB of gain reduction
+    float cellH3 = 1.0e-4f;          // 3rd harmonic (compressive) coefficient at 0 dB GR
+    float cellH3PerDb = 1.5e-4f;     // extra 3rd per dB of gain reduction
     float transformerSat = 4.0e-4f;  // low-frequency core saturation (cubic on the band below ~60 Hz)
     float transformerCornerHz = 60.0f;
     float outputClipDbu = 26.0f;     // output stage soft limit (spec: > +26 dBu at 1% THD)
@@ -152,17 +164,16 @@ private:
     struct Channel
     {
         OnePole inHp, outHp, outLp, xfmrBand, dcBlock;
-        std::array<float, 3> env {};     // compressor gain reduction stages, dB
-        float limEnv = 0.0f;             // limiter gain reduction, dB
-        float lastCell = 0.0f;           // gain cell output, previous sample (feedback)
-        float rectified = 0.0f;          // side chain peak rectifier
-        float controlGr = 0.0f;          // this channel's own control signal, dB
+        std::array<float, 3> env {};     // compressor control voltage stages (in meter steps)
+        float limEnv = 0.0f;             // limiter control voltage (in meter steps)
+        float lastCell = 0.0f;           // side chain tap (gain cell output, before makeup), previous sample
+        float controlV = 0.0f;           // this channel's own control voltage, LED steps
         float appliedGr = 0.0f;
         float bypassMix = 0.0f;          // 0 = in, 1 = bypassed
 
         // derived coefficients
-        float thresholdDb = 200.0f, slope = 0.0f, kneeCentre = 200.0f;
-        float limThresholdDb = 200.0f, limKneeCentre = 200.0f, limSlope = 19.0f;
+        float invThreshold = 0.0f, gain = 0.0f;         // 1 / threshold amplitude, steps per unit over
+        float limInvThreshold = 0.0f, limGain = 0.0f;
         float attack = 1.0f, limAttack = 1.0f, limRelease = 1.0f;
         std::array<float, 3> release {}, charge {};
         int stages = 1;
@@ -170,7 +181,9 @@ private:
     };
 
     void updateCoefficients();
-    static float kneeCurve (float over, float knee, float slope);
+    float curve (float v) const;          // control steps -> dB
+    float curveSlope (float v) const;     // d(dB)/d(step)
+    float stepsForDb (float db) const;
     float timeCoef (double seconds) const;
 
     Profile profile;

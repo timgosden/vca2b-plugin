@@ -50,15 +50,22 @@ bool Profile::fromJson (const std::string& text, std::string* error)
         readTable (j, "attack_ms", p.attackMs);
         readTable (j, "release_s", p.releaseS);
         readTable (j, "limiter_threshold_dbu", p.limThresholdDbu);
-        readValue (j, "knee_db", p.kneeDb);
         readValue (j, "detector_offset_db", p.detectorOffsetDb);
-        readValue (j, "rectifier_ms", p.rectifierMs);
+        if (j.contains ("control_curve"))
+        {
+            auto cc = j.at ("control_curve").get<std::vector<float>>();
+            if (cc.size() < 3 || cc.front() != 0.0f)
+                throw std::runtime_error ("control_curve needs at least 3 points starting at 0");
+            for (size_t i = 1; i < cc.size(); ++i)
+                if (! (cc[i] > cc[i - 1]))
+                    throw std::runtime_error ("control_curve must rise");
+            p.controlCurve = cc;
+        }
 
         if (j.contains ("limiter"))
         {
             const auto& l = j.at ("limiter");
             readValue (l, "ratio", p.limRatio);
-            readValue (l, "knee_db", p.limKneeDb);
             readValue (l, "attack_ms", p.limAttackMs);
             readValue (l, "release_s", p.limReleaseS);
         }
@@ -68,6 +75,7 @@ bool Profile::fromJson (const std::string& text, std::string* error)
             readValue (c, "cell_h2", p.cellH2);
             readValue (c, "cell_h2_per_db", p.cellH2PerDb);
             readValue (c, "cell_h3", p.cellH3);
+            readValue (c, "cell_h3_per_db", p.cellH3PerDb);
             readValue (c, "transformer_sat", p.transformerSat);
             readValue (c, "transformer_corner_hz", p.transformerCornerHz);
             readValue (c, "output_clip_dbu", p.outputClipDbu);
@@ -112,11 +120,10 @@ std::string Profile::toJson() const
     j["attack_ms"] = writeTable (attackMs);
     j["release_s"] = writeTable (releaseS);
     j["limiter_threshold_dbu"] = writeTable (limThresholdDbu);
-    j["knee_db"] = kneeDb;
     j["detector_offset_db"] = detectorOffsetDb;
-    j["rectifier_ms"] = rectifierMs;
-    j["limiter"] = { { "ratio", limRatio }, { "knee_db", limKneeDb }, { "attack_ms", limAttackMs }, { "release_s", limReleaseS } };
-    j["colour"] = { { "cell_h2", cellH2 }, { "cell_h2_per_db", cellH2PerDb }, { "cell_h3", cellH3 },
+    j["control_curve"] = controlCurve;
+    j["limiter"] = { { "ratio", limRatio }, { "attack_ms", limAttackMs }, { "release_s", limReleaseS } };
+    j["colour"] = { { "cell_h2", cellH2 }, { "cell_h2_per_db", cellH2PerDb }, { "cell_h3", cellH3 }, { "cell_h3_per_db", cellH3PerDb },
                     { "transformer_sat", transformerSat }, { "transformer_corner_hz", transformerCornerHz },
                     { "output_clip_dbu", outputClipDbu }, { "output_asym", outputAsym },
                     { "high_pass_hz", highPassHz }, { "low_pass_hz", lowPassHz } };
@@ -157,26 +164,39 @@ float Engine::timeCoef (double seconds) const
     return (float) (1.0 - std::exp (-1.0 / (std::max (1.0e-5, seconds) * sr)));
 }
 
-float Engine::kneeCurve (float over, float knee, float slope)
+// Control voltage (in LED steps of 0.5 V) to gain reduction in dB, from the control curve.
+// Past the last point it carries on at the last slope.
+float Engine::curve (float v) const
 {
-    if (knee <= 0.01f)
-        return over > 0.0f ? slope * over : 0.0f;
-    const float half = 0.5f * knee;
-    if (over <= -half)
+    const auto& t = profile.controlCurve;
+    if (v <= 0.0f)
         return 0.0f;
-    if (over < half)
-        return slope * (over + half) * (over + half) / (2.0f * knee);
-    return slope * over;
+    const auto last = (float) (t.size() - 1);
+    if (v >= last)
+        return t.back() + (v - last) * (t.back() - t[t.size() - 2]);
+    const auto i = (size_t) v;
+    const float f = v - (float) i;
+    return t[i] + f * (t[i + 1] - t[i]);
 }
 
-// Where the knee centre sits so that the dial's threshold is the 1 dB gain reduction point.
-static float oneDbPoint (float slope, float knee)
+float Engine::curveSlope (float v) const
 {
-    if (slope <= 1.0e-4f)
-        return 0.0f;
-    if (knee > 0.01f && slope * knee * 0.5f >= 1.0f)
-        return std::sqrt (2.0f * knee / slope) - 0.5f * knee;
-    return 1.0f / slope;
+    const auto& t = profile.controlCurve;
+    const auto i = (size_t) std::clamp (v, 0.0f, (float) (t.size() - 2));
+    return t[i + 1] - t[i];
+}
+
+float Engine::stepsForDb (float db) const
+{
+    float lo = 0.0f, hi = 1.0f;
+    while (curve (hi) < db && hi < 1000.0f)
+        hi *= 2.0f;
+    for (int k = 0; k < 40; ++k)
+    {
+        const float mid = 0.5f * (lo + hi);
+        (curve (mid) < db ? lo : hi) = mid;
+    }
+    return 0.5f * (lo + hi);
 }
 
 void Engine::updateCoefficients()
@@ -187,13 +207,19 @@ void Engine::updateCoefficients()
         auto& c = ch[i];
         const auto& s = settings[i];
 
-        c.thresholdDb = profile.thresholdDbu (s.thresholdDial);
-        c.slope = std::max (0.0f, profile.ratio (s.ratioDial) - 1.0f);
-        c.kneeCentre = c.thresholdDb - oneDbPoint (c.slope, profile.kneeDb);
-
-        c.limThresholdDb = profile.limThresholdDbu (s.limiterDial);
-        c.limSlope = std::max (0.0f, profile.limRatio - 1.0f);
-        c.limKneeCentre = c.limThresholdDb - oneDbPoint (c.limSlope, profile.limKneeDb);
+        // Side chain law (TE151-44): steps = gain * (|x| / threshold - 1), clipped at 0. The ratio pot
+        // sets the gain so the small-signal ratio at threshold matches the dial, and the threshold
+        // dial reads the 1 dB gain reduction point. Above that the ratio keeps rising (progressive).
+        const float oneDbSteps = stepsForDb (1.0f);
+        const float dbPerUnit = curveSlope (0.0f) * 0.11512925f; // dB of GR per unit of (|x|/thr) near threshold
+        auto setup = [&] (float thresholdDbu, float ratio, float& invThr, float& gain)
+        {
+            gain = std::max (0.0f, ratio - 1.0f) / std::max (1.0e-6f, dbPerUnit);
+            const float over = gain > 1.0e-6f ? 20.0f * std::log10 (1.0f + oneDbSteps / gain) : 0.0f;
+            invThr = std::pow (10.0f, -(thresholdDbu - over + profile.detectorOffsetDb) / 20.0f);
+        };
+        setup (profile.thresholdDbu (s.thresholdDial), profile.ratio (s.ratioDial), c.invThreshold, c.gain);
+        setup (profile.limThresholdDbu (s.limiterDial), profile.limRatio, c.limInvThreshold, c.limGain);
 
         float attackMs;
         if (s.usePreset)
@@ -212,11 +238,10 @@ void Engine::updateCoefficients()
             c.stages = 1;
             c.release[0] = timeCoef (profile.releaseS (s.releaseDial));
         }
-        // In a feedback loop the gain reduction closes in R times faster than the side chain's own
-        // time constant, so stretch it by the ratio: the dial then reads the effective attack.
-        // This also keeps the loop gain below 1, so it never rings.
-        c.attack = timeCoef (attackMs * 0.001 * (c.slope + 1.0f));
-        c.limAttack = timeCoef (profile.limAttackMs * 0.001 * (c.limSlope + 1.0f));
+        // Plain RC time constants, as on the board. The feedback loop makes the effective attack
+        // faster at high ratios, as on the hardware; process() keeps each step stable.
+        c.attack = timeCoef (attackMs * 0.001);
+        c.limAttack = timeCoef (profile.limAttackMs * 0.001);
         c.limRelease = timeCoef (profile.limReleaseS);
         c.makeup = std::pow (10.0f, std::clamp (s.outputDb, -6.0f, 10.0f) / 20.0f);
 
@@ -237,8 +262,6 @@ void Engine::process (float* const* data, int numChannels, int numSamples)
     const float toVolts = std::pow (10.0f, dbuAt0 / 20.0f);
     const float fromVolts = 1.0f / toVolts;
     const float clip = std::pow (10.0f, profile.outputClipDbu / 20.0f);
-    const float offset = profile.detectorOffsetDb;
-    const float rectDroop = (float) std::exp (-1.0 / (profile.rectifierMs * 0.001 * sr));
     std::array<float, maxChannels> blockGr {};
     std::array<bool, maxChannels> blockLim {};
 
@@ -249,33 +272,41 @@ void Engine::process (float* const* data, int numChannels, int numSamples)
         for (int i = 0; i < numChannels; ++i)
         {
             auto& c = ch[(size_t) i];
-            // Full-wave rectifier into a peak-holding capacitor (instant charge, short droop), in dBu.
+            // Precision full-wave rectifier (no smoothing), threshold and ratio stages.
             const float r = std::abs (c.lastCell);
-            c.rectified = r > c.rectified ? r : c.rectified * rectDroop;
-            const float level = 20.0f * std::log10 (c.rectified + 1.0e-9f) + offset;
-            const float targetC = kneeCurve (level - c.kneeCentre, profile.kneeDb, c.slope);
-            const float targetL = kneeCurve (level - c.limKneeCentre, profile.limKneeDb, c.limSlope);
+            const float targetC = std::max (0.0f, c.gain * (r * c.invThreshold - 1.0f));
+            const float targetL = std::max (0.0f, c.limGain * (r * c.limInvThreshold - 1.0f));
 
-            // Ballistics in the gain reduction domain. Stage 0 follows the programme; later stages
+            // A step of the loop: how hard the target pushes back per step of control voltage.
+            // Limit each update so the discrete feedback loop can never overshoot or ring.
+            auto safe = [this, r] (float coef, float v, float g, float inv)
+            {
+                const float loop = curveSlope (v) * g * r * inv * 0.11512925f;
+                return std::min (coef, 0.9f / (1.0f + loop));
+            };
+
+            // RC ballistics on the control voltage. Stage 0 follows the programme; later stages
             // charge from the stage before and release more slowly (programme-dependent release).
             auto& e = c.env;
-            e[0] += (targetC > e[0] ? c.attack * (targetC - e[0]) : c.release[0] * (targetC - e[0]));
-            float grC = e[0];
+            e[0] += (targetC > e[0] ? safe (c.attack, e[0], c.gain, c.invThreshold) : c.release[0]) * (targetC - e[0]);
+            float vC = e[0];
             for (int k = 1; k < c.stages; ++k)
             {
                 const auto ku = (size_t) k;
                 e[ku] += (e[ku - 1] > e[ku] ? c.charge[ku] * (e[ku - 1] - e[ku]) : -c.release[ku] * e[ku]);
-                grC = std::max (grC, e[ku]);
+                vC = std::max (vC, e[ku]);
             }
-            c.limEnv += (targetL > c.limEnv ? c.limAttack : c.limRelease) * (targetL - c.limEnv);
-            const float grL = c.limEnv;
-            c.controlGr = std::min (grC + grL, 40.0f);
-            if (grL > 0.5f)
+            c.limEnv += (targetL > c.limEnv ? safe (c.limAttack, c.limEnv, c.limGain, c.limInvThreshold) : c.limRelease)
+                        * (targetL - c.limEnv);
+
+            // D8 / D14: the larger control voltage wins.
+            c.controlV = std::max (vC, c.limEnv);
+            if (c.limEnv > vC && c.limEnv > 0.05f)
                 blockLim[(size_t) i] = true;
 
             const int link = settings[(size_t) i].link;
             if (link == 1 || link == 2)
-                bus[(size_t) link] = std::max (bus[(size_t) link], c.controlGr);
+                bus[(size_t) link] = std::max (bus[(size_t) link], c.controlV);
         }
 
         // 2. Audio through each channel.
@@ -284,7 +315,7 @@ void Engine::process (float* const* data, int numChannels, int numSamples)
             auto& c = ch[(size_t) i];
             const auto& s = settings[(size_t) i];
             const int link = s.link;
-            c.appliedGr = (link == 1 || link == 2) ? bus[(size_t) link] : c.controlGr;
+            c.appliedGr = std::min (40.0f, curve ((link == 1 || link == 2) ? bus[(size_t) link] : c.controlV));
             blockGr[(size_t) i] = std::max (blockGr[(size_t) i], c.appliedGr);
 
             const float dry = data[i][n];
@@ -301,11 +332,14 @@ void Engine::process (float* const* data, int numChannels, int numSamples)
             if (tubeColour)
             {
                 const float h2 = profile.cellH2 + profile.cellH2PerDb * c.appliedGr;
-                v = v + h2 * v * v + profile.cellH3 * v * v * v;
+                const float h3 = profile.cellH3 + profile.cellH3PerDb * c.appliedGr;
+                v = v + h2 * v * v - h3 * v * v * v;
             }
             v = c.dcBlock.hp (v);
-            c.lastCell = v;
 
+            // The side chain taps the top of the output GAIN pot (TE151-42/44), so it hears the gain
+            // cell before the makeup: the output knob is outside the loop.
+            c.lastCell = v;
             float y = v * c.makeup;
             const float t = std::tanh (y / clip);
             y = clip * (t + profile.outputAsym * t * t);

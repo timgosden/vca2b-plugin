@@ -197,7 +197,7 @@ void GrMeter::paint (juce::Graphics& g)
 static float dialFor (const vca2b::DialTable& t, float value)
 {
     // tables are monotonic; bisection over the dial
-    float lo = 0.01f, hi = 10.0f;
+    float lo = 0.0f, hi = 10.0f;
     const bool rising = t (hi) > t (lo);
     if ((rising && (value < t (lo) || value > t (hi))) || (! rising && (value > t (lo) || value < t (hi))))
         return -1.0f;
@@ -217,7 +217,7 @@ static PanelKnob::Scale scaleFor (const vca2b::DialTable& t, std::initializer_li
     for (const auto& [v, text] : marks)
     {
         const float d = dialFor (t, v);
-        if (d >= 0.0f && (! offAtZero || d > 0.6f))
+        if (d >= 0.0f && (! offAtZero || (d > 0.6f && d < 10.01f)))
             s.push_back ({ d / 10.0f, text });
     }
     return s;

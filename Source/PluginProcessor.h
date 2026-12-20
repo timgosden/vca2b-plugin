@@ -67,6 +67,7 @@ private:
     void parameterChanged (const juce::String& id, float value) override;
     void pushSettings();
     void updateLatency();
+    void processChunk (float* const* chans, int numCh, int n, bool power, int colour, float dbuAt0);
 
     vca2b::Engine engine;
     vca2b::Profile profile;
@@ -82,6 +83,10 @@ private:
     std::atomic<int> activeChannels { 2 };
     std::atomic<bool> settingsDirty { true };
     bool followingNow = false;
+    std::array<bool, 2> bypassed {};
+    std::array<float, 2> bypassMix {};
+    juce::AudioBuffer<float> dryBuffer;
+    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> dryDelay { 16384 };
     double hostRate = 48000.0;
     int maxBlock = 512;
 

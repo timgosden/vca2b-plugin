@@ -105,3 +105,20 @@ if(VCA2B_BUILD_TOOLS)
     add_executable(vca2b-render Tools/Render.cpp)
     target_link_libraries(vca2b-render PRIVATE vca2b_model)
 endif()
+
+# Guided re-amp capture app for measuring the hardware.
+juce_add_binary_data(VCA2BCaptureData SOURCES
+    Capture/VCA2B-capture-signal.flac
+    Capture/VCA2B-capture-signal.json
+    Capture/capture_passes.json)
+
+juce_add_gui_app(VCA2BCapture
+    PRODUCT_NAME "VCA2B Capture"
+    COMPANY_NAME "Norcoast Audio"
+    BUNDLE_ID "com.norcoast.vca2bcapture"
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "VCA2B Capture records the return from your compressor through your audio interface.")
+target_sources(VCA2BCapture PRIVATE Capture/App/CaptureApp.cpp)
+target_compile_definitions(VCA2BCapture PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_FLAC=1)
+target_link_libraries(VCA2BCapture PRIVATE VCA2BCaptureData juce::juce_audio_utils juce::juce_dsp
+    juce::juce_recommended_config_flags)

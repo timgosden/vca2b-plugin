@@ -22,7 +22,7 @@ jobs:
           -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
 
       - name: Build
-        run: cmake --build build --config Release --target VCA2B_AU VCA2B_VST3 -- -quiet
+        run: cmake --build build --config Release --target VCA2B_AU VCA2B_VST3 VCA2BCapture -- -quiet
 
       - name: Sign (ad hoc) and package
         run: |
@@ -31,6 +31,8 @@ jobs:
           cp -R "build/VCA2B_artefacts/Release/VST3/Tube-Tone VCA-2B.vst3" dist/
           codesign --force --deep -s - "dist/Tube-Tone VCA-2B.component"
           codesign --force --deep -s - "dist/Tube-Tone VCA-2B.vst3"
+          cp -R "build/VCA2BCapture_artefacts/Release/VCA2B Capture.app" dist/
+          codesign --force --deep -s - "dist/VCA2B Capture.app"
           cp Tools/install.command dist/
           chmod +x dist/install.command
           cd dist && zip -r -y ../VCA2B-mac.zip .

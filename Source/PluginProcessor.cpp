@@ -84,6 +84,8 @@ void Vca2bProcessor::parameterChanged (const juce::String& id, float value)
         if (auto* p = params.getParameter ("c2_" + id.substring (3)))
             p->setValueNotifyingHost (p->convertTo0to1 (value));
     }
+    if (id == ParamIds::colour)
+        updateLatency();
     settingsDirty = true;
 }
 

@@ -46,8 +46,8 @@ def main(out="VCA2B-capture-signal"):
             sections.append(dict(name=name, start=start, duration=len(x) / SR, **meta))
 
     add(None, silence(0.5))
-    add("sync", chirp(0.25, 200, 8000, -12))
-    add(None, silence(1.0))
+    add("sync", chirp(0.25, 200, 8000, -45))   # quiet, so it never makes the unit compress
+    add(None, silence(2.0))
 
     # Static curve: 1 kHz staircase, -48 to -2 dBFS in 2 dB steps, 1 s each.
     levels = list(range(-48, 0, 2))

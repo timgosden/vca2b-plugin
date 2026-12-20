@@ -1,0 +1,104 @@
+{
+ "sample_rate": 48000,
+ "length": 77.6,
+ "sections": [
+  {
+   "name": "sync",
+   "start": 0.5,
+   "duration": 0.25
+  },
+  {
+   "name": "staircase",
+   "start": 2.75,
+   "duration": 24.0,
+   "freq": 1000,
+   "levels": [
+    -48,
+    -46,
+    -44,
+    -42,
+    -40,
+    -38,
+    -36,
+    -34,
+    -32,
+    -30,
+    -28,
+    -26,
+    -24,
+    -22,
+    -20,
+    -18,
+    -16,
+    -14,
+    -12,
+    -10,
+    -8,
+    -6,
+    -4,
+    -2
+   ],
+   "step": 1.0
+  },
+  {
+   "name": "bursts",
+   "start": 28.75,
+   "duration": 26.35,
+   "freq": 1000,
+   "base": -44,
+   "lift": 30,
+   "bursts": [
+    {
+     "start": 0.5,
+     "length": 0.05
+    },
+    {
+     "start": 6.05,
+     "length": 0.3
+    },
+    {
+     "start": 11.85,
+     "length": 1.0
+    },
+    {
+     "start": 18.35,
+     "length": 3.0
+    }
+   ]
+  },
+  {
+   "name": "sweep",
+   "start": 56.1,
+   "duration": 6.0,
+   "f0": 20,
+   "f1": 20000,
+   "dbfs": -30
+  },
+  {
+   "name": "tone100",
+   "start": 63.1,
+   "duration": 2.0,
+   "freq": 100,
+   "dbfs": -12
+  },
+  {
+   "name": "tone1k",
+   "start": 65.1,
+   "duration": 2.0,
+   "freq": 1000,
+   "dbfs": -6
+  },
+  {
+   "name": "pink",
+   "start": 68.1,
+   "duration": 4.0,
+   "rms_dbfs": -24
+  },
+  {
+   "name": "hits",
+   "start": 72.1,
+   "duration": 4.0,
+   "peak_dbfs": -3
+  }
+ ]
+}

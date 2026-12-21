@@ -159,7 +159,7 @@ void GrMeter::paint (juce::Graphics& g)
     const auto b = getLocalBounds().toFloat().reduced (0.0f, 4.0f);
     {   // recessed smoked window behind the LEDs
         const auto win = juce::Rectangle<float> (b.getRight() - 15.0f, b.getY() - 4.0f, 19.0f, b.getHeight() + 8.0f);
-        g.setColour (juce::Colour (0xff0d0f12));
+        g.setColour (juce::Colour (0xff0a1426));
         g.fillRoundedRectangle (win, 2.5f);
         g.setColour (juce::Colours::black.withAlpha (0.5f));
         g.drawRoundedRectangle (win.translated (0.0f, -0.5f), 2.5f, 1.0f);
@@ -546,7 +546,7 @@ void Vca2bPanel::paintPower (juce::Graphics& g)
     g.fillPath (line, juce::AffineTransform::rotation (a).translated (c));
 }
 
-// Grey anodised aluminium: vertical light falloff, fine horizontal brushing, a soft sheen and bevelled edges.
+// Blue anodised aluminium: vertical light falloff, fine horizontal brushing, a soft sheen and bevelled edges.
 juce::Image Vca2bPanel::makeFaceImage (int w, int h)
 {
     constexpr int scale = 2;
@@ -554,7 +554,7 @@ juce::Image Vca2bPanel::makeFaceImage (int w, int h)
     juce::Image img (juce::Image::ARGB, W, H, true);
     {
         juce::Graphics g (img);
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff747980), 0.0f, 0.0f, juce::Colour (0xff4b4f56), 0.0f, (float) H, false));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3263b8), 0.0f, 0.0f, juce::Colour (0xff1d4389), 0.0f, (float) H, false));
         g.fillAll();
     }
     // brushing: per-row brightness drift plus random streaks

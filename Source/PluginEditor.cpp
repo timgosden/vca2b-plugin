@@ -169,17 +169,18 @@ void GrMeter::paint (juce::Graphics& g)
     const float ledH = 5.0f;
     const float gap = (b.getHeight() - ledH * (float) steps.size()) / (float) (steps.size() - 1);
 
-    // dot mode, like the unit's factory setting: light the step the reduction has reached
-    int lit = (int) steps.size() - 1;
-    for (int i = 0; i < (int) steps.size(); ++i)
-        if (gr >= steps[(size_t) i] - 0.25f) { lit = i; break; }
+    // bar graph: every LED from the top down to the reduction reached is lit (8 dB = 8 LEDs, 11 dB = 9 LEDs)
+    int lit = -1;
+    if (gr > 0.1f)
+        for (int i = 0; i < (int) steps.size(); ++i)
+            if (gr >= steps[(size_t) i] - 0.05f) lit = i;
 
     g.setFont (VcaLook::font (7.5f));
     for (int i = 0; i < (int) steps.size(); ++i)
     {
         const float y = b.getY() + (float) i * (ledH + gap);
         const auto led = juce::Rectangle<float> (b.getRight() - 11.0f, y, 11.0f, ledH);
-        const bool on = i == lit && gr > 0.25f;
+        const bool on = i <= lit;
         g.setColour (on ? ledGreen : ledGreenOff);
         g.fillRoundedRectangle (led, 1.0f);
         if (on)
@@ -188,7 +189,9 @@ void GrMeter::paint (juce::Graphics& g)
             g.fillRoundedRectangle (led.expanded (2.0f), 2.0f);
         }
         g.setColour (legend.withAlpha (0.85f));
-        g.drawText (juce::String ((int) steps[(size_t) i]), juce::Rectangle<float> (b.getX() - 8.0f, y - 3.0f, b.getWidth() - 10.0f, ledH + 6.0f),
+        const float st = steps[(size_t) i];
+        g.drawText (st == 0.0f ? juce::String ("0") : "-" + juce::String (st, st == std::floor (st) ? 0 : 1),
+                    juce::Rectangle<float> (b.getX() - 8.0f, y - 3.0f, b.getWidth() - 10.0f, ledH + 6.0f),
                     juce::Justification::centredRight, false);
     }
 }
@@ -262,10 +265,11 @@ Vca2bPanel::Vca2bPanel (Vca2bProcessor& p) : proc (p)
             [this] (float v) { return v < 0.01f ? juce::String ("OFF") : fmt (proc.getProfile().limThresholdDbu (v), 1) + " dBu"; });
 
         k.mode = std::make_unique<PanelToggle> (st, id ("mode"), juce::StringArray { "manual", "preset" }, std::vector<int> { 0, 1 });
+        k.limOn = std::make_unique<PanelToggle> (st, id ("lim_on"), juce::StringArray { "off", "on" }, std::vector<int> { 0, 1 });
 
         for (auto* comp : std::initializer_list<juce::Component*> { k.output.get(), k.ratio.get(), k.threshold.get(), k.attack.get(),
                                                                      k.release.get(), k.preset.get(), k.limiter.get(), k.mode.get(),
-                                                                     &k.meter })
+                                                                     k.limOn.get(), &k.meter })
             addAndMakeVisible (comp);
     }
 
@@ -285,12 +289,11 @@ Vca2bPanel::Vca2bPanel (Vca2bProcessor& p) : proc (p)
     calSlider.setColour (juce::Slider::textBoxTextColourId, legend);
     calSlider.setColour (juce::Slider::textBoxOutlineColourId, dimLegend.withAlpha (0.4f));
     colourBox.addItemList ({ "Modelled", "NAM capture", "Clean" }, 1);
-    for (auto* comp : std::initializer_list<juce::Component*> { &calSlider, &colourBox, &followButton, &loadProfileButton,
+    for (auto* comp : std::initializer_list<juce::Component*> { &calSlider, &colourBox, &loadProfileButton,
                                                                  &defaultsButton, &loadNamButton, &clearNamButton })
         setupPanel.addAndMakeVisible (comp);
     calAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (st, ParamIds::cal, calSlider);
     colourAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (st, ParamIds::colour, colourBox);
-    followAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (st, ParamIds::follow, followButton);
 
     loadProfileButton.onClick = [this]
     {
@@ -324,6 +327,7 @@ Vca2bPanel::Vca2bPanel (Vca2bProcessor& p) : proc (p)
     proc.onProfileChanged = [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<Vca2bPanel> (this)] { if (sp) { sp->refreshScales(); sp->updateSetup(); } }); };
     refreshScales();
     setSize (panelWidth, panelHeight);
+    updateLinkedLook (true);
     updateSetup();
     startTimerHz (30);
 }
@@ -336,14 +340,16 @@ Vca2bPanel::~Vca2bPanel()
 
 void Vca2bPanel::refreshScales()
 {
-    const auto& p = proc.getProfile();
+    // Printed legends exactly as on the hardware panel (positions are dial / 10). The value readout shows the fitted value.
+    using S = PanelKnob::Scale;
     for (auto& k : ch)
     {
-        k.ratio->setScale (scaleFor (p.ratio, { { 1.6f, "1.6" }, { 2.0f, "2" }, { 3.0f, "3" }, { 4.0f, "4" }, { 6.0f, "6" }, { 10.0f, "10" }, { 20.0f, "20" } }, false));
-        k.threshold->setScale (scaleFor (p.thresholdDbu, { { 10.0f, "+10" }, { 0.0f, "0" }, { -10.0f, "-10" }, { -20.0f, "-20" } }, true));
-        k.attack->setScale (scaleFor (p.attackMs, { { 0.2f, ".2" }, { 1.0f, "1" }, { 5.0f, "5" }, { 20.0f, "20" }, { 70.0f, "70" } }, false));
-        k.release->setScale (scaleFor (p.releaseS, { { 0.07f, ".07" }, { 0.2f, ".2" }, { 0.5f, ".5" }, { 1.0f, "1" }, { 2.0f, "2" } }, false));
-        k.limiter->setScale (scaleFor (p.limThresholdDbu, { { 15.0f, "+15" }, { 10.0f, "+10" }, { 5.0f, "+5" }, { 0.0f, "0" } }, true));
+        k.output->setScale (S { { 0.0f, "-6" }, { 0.2f, "-3" }, { 0.275f, "0" }, { 0.35f, "+2" }, { 0.5f, "+5" }, { 0.65f, "+7" }, { 0.8f, "+9" }, { 1.0f, "+10" } });
+        k.ratio->setScale (S { { 0.0f, "1.6:1" }, { 0.2f, "1.8:1" }, { 0.4f, "3:1" }, { 0.6f, "6:1" }, { 0.8f, "15:1" }, { 1.0f, "20:1" } });
+        k.threshold->setScale (S { { 0.0f, "off" }, { 0.2f, "+16" }, { 0.35f, "+10" }, { 0.5f, "+7" }, { 0.65f, "+3" }, { 0.8f, "-5" }, { 1.0f, "-10" } });
+        k.attack->setScale (S { { 0.0f, ".2" }, { 0.2f, ".4" }, { 0.35f, "2" }, { 0.5f, "6" }, { 0.65f, "25" }, { 0.8f, "50" }, { 1.0f, "70" } });
+        k.release->setScale (S { { 0.0f, ".07" }, { 0.2f, ".08" }, { 0.35f, ".15" }, { 0.5f, ".25" }, { 0.65f, ".8" }, { 0.8f, "1.5" }, { 1.0f, "2" } });
+        k.limiter->setScale (S { { 0.0f, "off" }, { 0.2f, "+21" }, { 0.35f, "+12" }, { 0.5f, "+8" }, { 0.65f, "+5" }, { 0.8f, "+2" }, { 1.0f, "0" } });
     }
 }
 
@@ -358,7 +364,7 @@ void Vca2bPanel::updateSetup()
 }
 
 // Layout constants (panel coordinates)
-static constexpr float chanX[2] = { 172.0f, 638.0f };
+static constexpr float chanX[2] = { 168.0f, 656.0f };
 static constexpr float rowTop = 86.0f, rowBottom = 194.0f;
 
 void Vca2bPanel::resized()
@@ -374,14 +380,15 @@ void Vca2bPanel::resized()
         // knob components: knob centre sits 41 px from their top, total height 100
         const float kw = 96.0f, kh = 110.0f, off = 55.0f - 50.0f;
         place (*k.output, x0 + 48.0f, rowTop, kw, kh, off);
-        place (*k.ratio, x0 + 142.0f, rowTop, kw, kh, off);
-        place (*k.threshold, x0 + 236.0f, rowTop, kw, kh, off);
+        place (*k.ratio, x0 + 152.0f, rowTop, kw, kh, off);
+        place (*k.threshold, x0 + 256.0f, rowTop, kw, kh, off);
         place (*k.attack, x0 + 48.0f, rowBottom, kw, kh, off);
-        place (*k.release, x0 + 142.0f, rowBottom, kw, kh, off);
-        place (*k.preset, x0 + 236.0f, rowBottom, kw, kh, off);
-        place (*k.limiter, x0 + 398.0f, rowTop, kw, kh, off);
-        k.meter.setBounds (juce::Rectangle<float> (40.0f, 92.0f).withCentre ({ x0 + 308.0f, rowTop - 2.0f }).toNearestInt());
-        place (*k.mode, x0 + 310.0f, rowBottom - 4.0f, 50.0f, 62.0f, 0.0f);
+        place (*k.release, x0 + 152.0f, rowBottom, kw, kh, off);
+        place (*k.preset, x0 + 256.0f, rowBottom, kw, kh, off);
+        place (*k.limiter, x0 + 418.0f, rowTop, kw, kh, off);
+        k.meter.setBounds (juce::Rectangle<float> (40.0f, 92.0f).withCentre ({ x0 + 330.0f, rowTop - 2.0f }).toNearestInt());
+        place (*k.mode, x0 + 332.0f, rowBottom - 4.0f, 50.0f, 62.0f, 0.0f);
+        place (*k.limOn, x0 + 418.0f, rowBottom - 4.0f, 70.0f, 62.0f, 0.0f);
     }
 
     setupPanel.setBounds (juce::Rectangle<int> (640, 150).withCentre ({ panelWidth / 2, panelHeight / 2 }));
@@ -395,7 +402,6 @@ void Vca2bPanel::resized()
         colourLabel.setBounds (a.removeFromLeft (80));
         colourBox.setBounds (a.removeFromLeft (140));
         a.removeFromLeft (16);
-        followButton.setBounds (a);
     }
     {
         auto a = row();
@@ -413,8 +419,8 @@ void Vca2bPanel::resized()
     }
 }
 
-juce::Rectangle<float> Vca2bPanel::powerSwitchBounds() const { return juce::Rectangle<float> (60.0f, 60.0f).withCentre ({ 1140.0f, rowBottom - 6.0f }); }
-juce::Rectangle<float> Vca2bPanel::setupBounds() const { return { 1110.0f, 248.0f, 60.0f, 16.0f }; }
+juce::Rectangle<float> Vca2bPanel::powerSwitchBounds() const { return juce::Rectangle<float> (60.0f, 60.0f).withCentre ({ 1170.0f, rowBottom - 6.0f }); }
+juce::Rectangle<float> Vca2bPanel::setupBounds() const { return { 1140.0f, 248.0f, 60.0f, 16.0f }; }
 
 void Vca2bPanel::mouseDown (const juce::MouseEvent& e)
 {
@@ -437,9 +443,10 @@ void Vca2bPanel::mouseDown (const juce::MouseEvent& e)
 
 void Vca2bPanel::timerCallback()
 {
-    // "Ch 2 follows Ch 1": the sound already follows; mirror the knobs so the panel shows it
-    if (proc.params.getRawParameterValue (ParamIds::follow)->load() > 0.5f)
-        for (auto* name : { "output", "ratio", "threshold", "attack", "release", "preset", "mode", "limiter" })
+    // Linked in L/R: channel 1 sets both sides. Mirror its knobs onto channel 2, so unlinking starts from the same settings.
+    const bool shared = updateLinkedLook();
+    if (shared)
+        for (auto* name : { "output", "ratio", "threshold", "attack", "release", "preset", "mode", "limiter", "lim_on" })
             if (auto* src = proc.params.getParameter (ParamIds::ch (0, name)))
                 if (auto* dst = proc.params.getParameter (ParamIds::ch (1, name)))
                     if (std::abs (src->getValue() - dst->getValue()) > 1.0e-6f)
@@ -456,7 +463,7 @@ void Vca2bPanel::timerCallback()
         if (lim != k.limLed)
         {
             k.limLed = lim;
-            repaint (juce::Rectangle<int> (30, 30).withCentre ({ (int) chanX[c] + 350, (int) rowTop - 36 }));
+            repaint (juce::Rectangle<int> (30, 30).withCentre ({ (int) chanX[c] + 370, (int) rowTop - 36 }));
         }
     }
 }
@@ -466,18 +473,20 @@ void Vca2bPanel::paintChannel (juce::Graphics& g, int c, float x0)
     const auto n = juce::String (c + 1);
     g.setColour (legend);
     g.setFont (VcaLook::font (10.5f, true));
-    g.drawText ("COMPRESSOR " + n, juce::Rectangle<float> (x0 + 42.0f, 18.0f, 200.0f, 14.0f), juce::Justification::centred);
-    g.drawText ("LIMITER " + n, juce::Rectangle<float> (x0 + 348.0f, 18.0f, 100.0f, 14.0f), juce::Justification::centred);
+    g.drawText (c == 1 && ch2Shared ? juce::String ("COMPRESSOR 2: LINKED TO 1") : "COMPRESSOR " + n,
+                juce::Rectangle<float> (x0 + 32.0f, 18.0f, 240.0f, 14.0f), juce::Justification::centred);
+    g.drawText ("LIMITER " + n, juce::Rectangle<float> (x0 + 368.0f, 18.0f, 100.0f, 14.0f), juce::Justification::centred);
     g.setColour (legend.withAlpha (0.5f));
-    g.drawLine (x0 + 20.0f, 25.0f, x0 + 92.0f, 25.0f, 0.8f);
-    g.drawLine (x0 + 192.0f, 25.0f, x0 + 264.0f, 25.0f, 0.8f);
+    const float gapHalf = c == 1 && ch2Shared ? 92.0f : 52.0f;   // keep the rules clear of a longer title
+    g.drawLine (x0 + 20.0f, 25.0f, x0 + 152.0f - gapHalf, 25.0f, 0.8f);
+    g.drawLine (x0 + 152.0f + gapHalf, 25.0f, x0 + 284.0f, 25.0f, 0.8f);
 
     g.setColour (legend);
     g.setFont (VcaLook::font (8.0f));
-    g.drawText ("GR dB", juce::Rectangle<float> (x0 + 286.0f, 130.0f, 40.0f, 10.0f), juce::Justification::centred);
+    g.drawText ("GR dB", juce::Rectangle<float> (x0 + 308.0f, 130.0f, 40.0f, 10.0f), juce::Justification::centred);
 
     // limiter LED
-    const auto ledC = juce::Point<float> (chanX[c] + 350.0f, rowTop - 36.0f);
+    const auto ledC = juce::Point<float> (chanX[c] + 370.0f, rowTop - 36.0f);
     const bool on = ch[(size_t) c].limLed;
     if (on)
     {
@@ -496,7 +505,7 @@ void Vca2bPanel::paintPower (juce::Graphics& g)
     const bool on = proc.params.getRawParameterValue (ParamIds::power)->load() > 0.5f;
 
     // jewel lamp with a chrome bezel
-    const auto lc = juce::Point<float> (1140.0f, rowTop - 8.0f);
+    const auto lc = juce::Point<float> (1170.0f, rowTop - 8.0f);
     g.setColour (juce::Colours::black.withAlpha (0.35f));
     g.fillEllipse (juce::Rectangle<float> (36.0f, 36.0f).withCentre (lc.translated (0.0f, 2.0f)));
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff6f7f9), lc.x - 12.0f, lc.y - 12.0f, juce::Colour (0xff62666d), lc.x + 12.0f, lc.y + 14.0f, false));
@@ -554,7 +563,7 @@ juce::Image Vca2bPanel::makeFaceImage (int w, int h)
     juce::Image img (juce::Image::ARGB, W, H, true);
     {
         juce::Graphics g (img);
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3263b8), 0.0f, 0.0f, juce::Colour (0xff1d4389), 0.0f, (float) H, false));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3270a0), 0.0f, 0.0f, juce::Colour (0xff1d4a74), 0.0f, (float) H, false));
         g.fillAll();
     }
     // brushing: per-row brightness drift plus random streaks
@@ -568,7 +577,7 @@ juce::Image Vca2bPanel::makeFaceImage (int w, int h)
         for (int k = 0; k < 6; ++k)
         {
             const int x0 = rng.nextInt (W), len = 40 + rng.nextInt (W / 3);
-            const float amt = (rng.nextFloat() - 0.5f) * 0.08f;
+            const float amt = (rng.nextFloat() - 0.5f) * 0.035f;   // painted, only faintly brushed
             for (int x = x0; x < std::min (W, x0 + len); ++x)
                 row[(size_t) x] += amt * std::sin (juce::MathConstants<float>::pi * (float) (x - x0) / (float) len);
         }
@@ -594,6 +603,22 @@ juce::Image Vca2bPanel::makeFaceImage (int w, int h)
         sheen2.addColour (0.5, juce::Colours::white.withAlpha (0.06f));
         g.setGradientFill (sheen2);
         g.fillAll();
+        // a little character from Tim's own unit: paint specks, small chips and soft scuffs
+        juce::Random wear (1971);
+        for (int i = 0; i < W * H / 9000; ++i)
+        {
+            const float x = wear.nextFloat() * (float) W, y = wear.nextFloat() * (float) H, d = (0.6f + wear.nextFloat() * 1.4f) * scale;
+            g.setColour (wear.nextBool() ? juce::Colours::white.withAlpha (0.10f + 0.12f * wear.nextFloat())
+                                         : juce::Colours::black.withAlpha (0.08f + 0.10f * wear.nextFloat()));
+            g.fillEllipse (x, y, d, d);
+        }
+        for (int i = 0; i < 14; ++i)
+        {
+            const float x = wear.nextFloat() * (float) W, y = wear.nextFloat() * (float) H;
+            const float rw = (20.0f + wear.nextFloat() * 60.0f) * scale, rh = rw * (0.2f + 0.3f * wear.nextFloat());
+            g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.035f), x, y, juce::Colours::white.withAlpha (0.0f), x + rw * 0.5f, y, true));
+            g.fillEllipse (x - rw * 0.5f, y - rh * 0.5f, rw, rh);
+        }
         // bevel: bright top and left edges, dark bottom and right
         const float e = 3.0f * scale;
         g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.45f), 0, 0, juce::Colours::white.withAlpha (0.0f), 0, e, false));
@@ -910,12 +935,6 @@ void TopBar::showSetupMenu()
         m.addItem ("Clear channel " + juce::String (c + 1) + " capture", name.isNotEmpty(), false, [this, c] { proc.clearNam (c); });
     }
     m.addSeparator();
-    const bool follow = st.getRawParameterValue (ParamIds::follow)->load() > 0.5f;
-    m.addItem ("Channel 2 follows channel 1", true, follow, [this, follow]
-    {
-        if (auto* p = proc.params.getParameter (ParamIds::follow))
-            p->setValueNotifyingHost (follow ? 0.0f : 1.0f);
-    });
     m.addItem ("Open preset folder", [] { Vca2bProcessor::presetFolder().createDirectory(); Vca2bProcessor::presetFolder().startAsProcess(); });
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&setupButton));
 }
@@ -951,7 +970,7 @@ void TopBar::paint (juce::Graphics& g)
 
     // separators between groups
     g.setColour (edge.withAlpha (0.7f));
-    for (float x : { 253.0f, 353.0f, 434.0f, 725.0f, 901.0f, 1071.0f })
+    for (float x : { 253.0f, 353.0f, 434.0f, 725.0f, 901.0f, 1071.0f, 1155.0f })
         g.fillRect (x, 9.0f, 1.0f, b.getHeight() - 18.0f);
 
     // mini knob names and values
@@ -1035,7 +1054,7 @@ void TopBar::resized()
     at (matchButton, 948, 48);
     at (qualityBox, 1004, 64, 14, 22);
     at (colourBox, 1076, 74, 14, 22);
-    at (setupButton, 1158, 34);
+    at (setupButton, 1160, 56);
 }
 
 //==============================================================================
@@ -1058,4 +1077,21 @@ void Vca2bEditor::mouseDown (const juce::MouseEvent&)
 {
     if (auto* p = dynamic_cast<Vca2bProcessor*> (&processor))
         p->undoManager.beginNewTransaction();
+}
+
+bool Vca2bPanel::updateLinkedLook (bool force)
+{
+    const bool shared = proc.params.getRawParameterValue (ParamIds::link)->load() > 0.5f
+                        && proc.params.getRawParameterValue (ParamIds::stereo)->load() < 0.5f;
+    if (force || shared != ch2Shared)
+    {
+        ch2Shared = shared;
+        for (auto* comp : ch[1].all())
+        {
+            comp->setEnabled (! shared);
+            comp->setAlpha (shared ? 0.35f : 1.0f);
+        }
+        repaint();
+    }
+    return shared;
 }

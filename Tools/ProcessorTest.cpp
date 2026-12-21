@@ -114,9 +114,11 @@ int main (int argc, char** argv)
                 setParam (p, ParamIds::ch (c, "attack"), 0.0f);
                 setParam (p, ParamIds::ch (c, "release"), 0.0f);
                 setParam (p, ParamIds::ch (c, "limiter"), 8.0f);
+                setParam (p, ParamIds::ch (c, "lim_on"), 1.0f);
                 setParam (p, ParamIds::ch (c, "output"), 10.0f);
             }
-            auto out = run (p, in, block, rng);
+            // ends inside a loud burst, so the meter reads the reduction while it is happening
+            auto out = run (p, testSignal (chans, (int) (sr * 2.4), sr, rng), block, rng);
             CHECK (finite (out), (tag + ": heavy settings stay finite").toRawUTF8());
             CHECK (p.getGainReduction (0) > 3.0f, (tag + ": compressing (GR " + juce::String (p.getGainReduction (0), 1) + " dB)").toRawUTF8());
 
@@ -207,27 +209,36 @@ int main (int argc, char** argv)
             out = run (p, silent, block, rng);
             CHECK (out.getMagnitude (0, out.getNumSamples() / 2, out.getNumSamples() / 2) < 1.0e-6f, (tag + ": silence stays silent").toRawUTF8());
 
-            // follow mode: channel 2 uses channel 1's settings, and no parameter is rewritten
+            // linked in L/R: channel 1's knobs set both sides; unlinked: channels independent. No parameter is rewritten.
             setParam (p, "c1_ratio", 7.0f);
             if (chans == 2)
             {
-                setParam (p, ParamIds::link, 0.0f);
+                setParam (p, ParamIds::link, 1.0f);
                 setParam (p, "c1_threshold", 9.0f);
                 setParam (p, "c2_threshold", 0.0f);
-                setParam (p, ParamIds::follow, 1.0f);
                 juce::AudioBuffer<float> same (2, (int) sr);
                 for (int i = 0; i < same.getNumSamples(); ++i)
                     same.setSample (0, i, 0.5f * std::sin (0.05f * (float) i)), same.setSample (1, i, same.getSample (0, i));
                 out = run (p, same, block, rng);
                 const int h = out.getNumSamples() / 2;
                 const float d = std::abs (juce::Decibels::gainToDecibels (out.getRMSLevel (0, h, h) / out.getRMSLevel (1, h, h)));
-                CHECK (d < 0.05f, (tag + ": channel 2 follows channel 1").toRawUTF8());
-                CHECK (std::abs (p.params.getRawParameterValue ("c2_threshold")->load()) < 0.01f, (tag + ": follow leaves channel 2 knobs alone").toRawUTF8());
-                setParam (p, ParamIds::follow, 0.0f);
+                CHECK (d < 0.05f, (tag + ": linked, channel 1 sets both").toRawUTF8());
+                CHECK (std::abs (p.params.getRawParameterValue ("c2_threshold")->load()) < 0.01f, (tag + ": link leaves channel 2 knobs alone").toRawUTF8());
+                setParam (p, ParamIds::link, 0.0f);
                 out = run (p, same, block, rng);
                 const float d2 = std::abs (juce::Decibels::gainToDecibels (out.getRMSLevel (0, h, h) / out.getRMSLevel (1, h, h)));
-                CHECK (d2 > 1.0f, (tag + ": channels independent with follow off").toRawUTF8());
+                CHECK (d2 > 1.0f, (tag + ": unlinked channels independent").toRawUTF8());
+                // limiter switch: off ignores the dial
                 setParam (p, "c1_threshold", 0.0f);
+                setParam (p, "c1_limiter", 10.0f);
+                setParam (p, "c1_lim_on", 0.0f);
+                out = run (p, same, block, rng);
+                const float offLvl = out.getRMSLevel (0, h, h);
+                setParam (p, "c1_lim_on", 1.0f);
+                out = run (p, same, block, rng);
+                CHECK (out.getRMSLevel (0, h, h) < offLvl * 0.7f, (tag + ": limiter switch on limits").toRawUTF8());
+                setParam (p, "c1_lim_on", 0.0f);
+                setParam (p, "c1_limiter", 0.0f);
                 setParam (p, ParamIds::link, 1.0f);
             }
             // M/S does not touch the link parameter (auval checks this)

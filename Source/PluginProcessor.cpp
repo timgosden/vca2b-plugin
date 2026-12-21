@@ -3,6 +3,29 @@
 
 using APVTS = juce::AudioProcessorValueTreeState;
 
+// The hardware output knob is not linear in dB: its printed marks sit at these dial positions.
+static const std::vector<std::pair<float, float>> outputMarks { { 0.0f, -6.0f }, { 2.0f, -3.0f }, { 2.75f, 0.0f }, { 3.5f, 2.0f },
+                                                                { 5.0f, 5.0f }, { 6.5f, 7.0f }, { 8.0f, 9.0f }, { 10.0f, 10.0f } };
+static float interpMarks (float x, bool forward)
+{
+    const auto& m = outputMarks;
+    for (size_t i = 1; i < m.size(); ++i)
+    {
+        const float a0 = forward ? m[i - 1].first : m[i - 1].second, a1 = forward ? m[i].first : m[i].second;
+        const float b0 = forward ? m[i - 1].second : m[i - 1].first, b1 = forward ? m[i].second : m[i].first;
+        if (x <= a1 || i + 1 == m.size())
+            return b0 + (b1 - b0) * juce::jlimit (0.0f, 1.0f, (x - a0) / (a1 - a0));
+    }
+    return x;
+}
+static juce::NormalisableRange<float> outputRange()
+{
+    return { -6.0f, 10.0f,
+             [] (float, float, float n) { return interpMarks (n * 10.0f, true); },
+             [] (float, float, float v) { return interpMarks (v, false) / 10.0f; },
+             [] (float, float, float v) { return juce::jlimit (-6.0f, 10.0f, v); } };
+}
+
 static APVTS::ParameterLayout makeLayout()
 {
     APVTS::ParameterLayout layout;
@@ -13,7 +36,7 @@ static APVTS::ParameterLayout makeLayout()
         const auto n = juce::String (c + 1);
         auto group = std::make_unique<juce::AudioProcessorParameterGroup> ("ch" + n, "Channel " + n, " | ");
         group->addChild (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { ParamIds::ch (c, "output"), 1 }, "Output " + n,
-                                                                      juce::NormalisableRange<float> (-6.0f, 10.0f, 0.0f), 0.0f,
+                                                                      outputRange(), 0.0f,
                                                                       juce::AudioParameterFloatAttributes().withLabel ("dB")));
         group->addChild (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { ParamIds::ch (c, "ratio"), 1 }, "Ratio " + n, dial (4), 4.0f));
         group->addChild (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { ParamIds::ch (c, "threshold"), 1 }, "Threshold " + n, dial (0), 0.0f));
@@ -24,6 +47,7 @@ static APVTS::ParameterLayout makeLayout()
         group->addChild (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { ParamIds::ch (c, "mode"), 1 }, "Att/Rel Mode " + n,
                                                                        juce::StringArray { "Manual", "Preset" }, 0));
         group->addChild (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { ParamIds::ch (c, "limiter"), 1 }, "Limiter Threshold " + n, dial (0), 0.0f));
+        group->addChild (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ParamIds::ch (c, "lim_on"), 1 }, "Limiter On " + n, false));
         layout.add (std::move (group));
     }
 
@@ -34,7 +58,6 @@ static APVTS::ParameterLayout makeLayout()
                                                              juce::AudioParameterFloatAttributes().withLabel ("dBFS")));
     layout.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { ParamIds::colour, 1 }, "Tube Colour",
                                                               juce::StringArray { "Modelled", "NAM Capture", "Clean" }, 0));
-    layout.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { ParamIds::follow, 1 }, "Ch 2 Follows Ch 1", false));
 
     // Extras on the top bar
     auto db = juce::AudioParameterFloatAttributes().withLabel ("dB");
@@ -60,8 +83,8 @@ static APVTS::ParameterLayout makeLayout()
     return layout;
 }
 
-static const char* const channelParams[] = { "output", "ratio", "threshold", "attack", "release", "preset", "mode", "limiter" };
-static const char* const globalParams[] = { ParamIds::power, ParamIds::cal, ParamIds::colour, ParamIds::follow, ParamIds::inTrim, ParamIds::outTrim,
+static const char* const channelParams[] = { "output", "ratio", "threshold", "attack", "release", "preset", "mode", "limiter", "lim_on" };
+static const char* const globalParams[] = { ParamIds::power, ParamIds::cal, ParamIds::colour, ParamIds::inTrim, ParamIds::outTrim,
                                             ParamIds::mix, ParamIds::thd, ParamIds::stereo, ParamIds::scHpf, ParamIds::scKey, ParamIds::match,
                                             ParamIds::quality, ParamIds::autoGain, ParamIds::link };
 
@@ -95,7 +118,7 @@ static const std::vector<FactoryPreset>& factoryPresets()
         { "Bass - control", both ({ { "c_threshold", 6.0f }, { "c_ratio", 5.0f }, { "c_attack", 3.0f }, { "c_release", 4.0f }, { "c_output", 2.0f } }) },
         { "Acoustic guitar - even", both ({ { "c_threshold", 5.0f }, { "c_ratio", 3.5f }, { "c_attack", 5.0f }, { "c_release", 4.0f },
                                               { "c_output", 2.0f }, { ParamIds::scHpf, 2.0f } }) },
-        { "Peak catcher (limiter only)", both ({ { "c_limiter", 6.0f } }) },
+        { "Peak catcher (limiter only)", both ({ { "c_limiter", 6.0f }, { "c_lim_on", 1.0f } }) },
         { "M/S - tame the sides", both ({ { ParamIds::stereo, 1.0f }, { ParamIds::link, 0.0f }, { "c2_threshold", 6.0f }, { "c2_ratio", 4.0f },
                                             { "c2_attack", 4.0f }, { "c2_release", 5.0f } }) },
     };
@@ -146,7 +169,7 @@ bool Vca2bProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 void Vca2bProcessor::parameterChanged (const juce::String& id, float value)
 {
     // Nothing here writes other parameters (AU hosts and auval need every parameter to keep the value it was given).
-    // "Ch 2 follows Ch 1" is applied in pushSettings, and the editor mirrors the knobs on screen.
+    // Linked L/R (channel 1 sets both) is applied in pushSettings, and the editor mirrors the knobs on screen.
     if (id == ParamIds::colour)
         updateLatency();
     // settings that change the level make AUTO learn again (the output knob and trim are on top of it)
@@ -160,10 +183,12 @@ void Vca2bProcessor::pushSettings()
 {
     settingsDirty = false;
     auto get = [this] (const juce::String& id) { return params.getRawParameterValue (id)->load(); };
-    const bool follow = get (ParamIds::follow) > 0.5f;
+    // Linked in L/R mode, channel 1's knobs set both sides (like the hardware's link). Channel 2's own
+    // knobs only count when unlinked or in M/S.
+    const bool shared = get (ParamIds::link) > 0.5f && get (ParamIds::stereo) < 0.5f;
     for (int ch = 0; ch < 2; ++ch)
     {
-        const int c = follow ? 0 : ch;   // channel 2 follows channel 1
+        const int c = shared ? 0 : ch;
         vca2b::ChannelSettings s;
         s.outputDb = get (ParamIds::ch (c, "output"));
         s.ratioDial = get (ParamIds::ch (c, "ratio"));
@@ -172,7 +197,7 @@ void Vca2bProcessor::pushSettings()
         s.releaseDial = get (ParamIds::ch (c, "release"));
         s.preset = (int) get (ParamIds::ch (c, "preset"));
         s.usePreset = get (ParamIds::ch (c, "mode")) > 0.5f;
-        s.limiterDial = get (ParamIds::ch (c, "limiter"));
+        s.limiterDial = get (ParamIds::ch (c, "lim_on")) > 0.5f ? get (ParamIds::ch (c, "limiter")) : 0.0f;   // dial 0 = off
         s.link = get (ParamIds::link) > 0.5f ? 1 : 0;
         bypassed[(size_t) ch] = false;   // the power switch is the bypass
         s.bypass = false;   // bypass is done outside the engine as a true, latency-matched bypass

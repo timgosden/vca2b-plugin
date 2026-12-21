@@ -12,7 +12,6 @@ namespace ParamIds
     static constexpr const char* power  = "power";
     static constexpr const char* cal    = "cal";
     static constexpr const char* colour = "colour";
-    static constexpr const char* follow = "follow";
     // extras (not on the hardware), on the top bar
     static constexpr const char* inTrim  = "in_trim";
     static constexpr const char* outTrim = "out_trim";

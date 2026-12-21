@@ -61,7 +61,8 @@ class GrMeter : public juce::Component
 public:
     void setGr (float db) { if (std::abs (db - gr) > 0.05f) { gr = db; repaint(); } }
     void paint (juce::Graphics&) override;
-    static constexpr std::array<float, 10> steps { 20.0f, 14.0f, 10.0f, 8.0f, 6.0f, 4.0f, 3.0f, 2.0f, 1.0f, 0.0f };
+    // the hardware scale, top to bottom (dB of gain reduction)
+    static constexpr std::array<float, 11> steps { 0.0f, 0.5f, 1.0f, 1.5f, 2.5f, 3.5f, 5.5f, 8.0f, 11.0f, 15.0f, 20.0f };
 private:
     float gr = 0.0f;
 };
@@ -76,7 +77,7 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
 
-    static constexpr int panelWidth = 1200, panelHeight = 270;
+    static constexpr int panelWidth = 1230, panelHeight = 270;
     void showSetupForScreenshot() { setupOpen = true; updateSetup(); }
 
 private:
@@ -96,9 +97,11 @@ private:
     struct Channel
     {
         std::unique_ptr<PanelKnob> output, ratio, threshold, attack, release, preset, limiter;
-        std::unique_ptr<PanelToggle> mode;
+        std::unique_ptr<PanelToggle> mode, limOn;
         GrMeter meter;
         bool limLed = false;
+        std::vector<juce::Component*> all() { return { output.get(), ratio.get(), threshold.get(), attack.get(), release.get(),
+                                                       preset.get(), limiter.get(), mode.get(), limOn.get() }; }
     };
     std::array<Channel, 2> ch;
 
@@ -118,12 +121,12 @@ private:
     juce::Label calLabel, colourLabel, profileLabel, namLabel;
     juce::Slider calSlider;
     juce::ComboBox colourBox;
-    juce::ToggleButton followButton { "Channel 2 follows channel 1" };
     juce::TextButton loadProfileButton { "Load profile..." }, defaultsButton { "Defaults" };
     juce::TextButton loadNamButton { "Load NAM..." }, clearNamButton { "Clear" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> calAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> colourAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> followAttachment;
+    bool ch2Shared = false;
+    bool updateLinkedLook (bool force = false);
     std::unique_ptr<juce::FileChooser> chooser;
     juce::String statusText;
 };

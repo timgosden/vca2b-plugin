@@ -5,10 +5,10 @@
 // black pointer knobs, chrome bat toggles, green LED gain reduction meters, red jewel lamp.
 namespace VcaColours
 {
-    const juce::Colour panel     { 0xff24509f };
-    const juce::Colour panelEdge { 0xff1b3f80 };
-    const juce::Colour legend    { 0xfff2f4f8 };
-    const juce::Colour dimLegend { 0xffb9c6e0 };
+    const juce::Colour panel     { 0xff285f8c };
+    const juce::Colour panelEdge { 0xff1d4a70 };
+    const juce::Colour legend    { 0xffeeece4 };
+    const juce::Colour dimLegend { 0xffb8c8d6 };
     const juce::Colour knob      { 0xff101012 };
     const juce::Colour knobEdge  { 0xff2c2c30 };
     const juce::Colour chrome    { 0xffd9dbe0 };
@@ -26,9 +26,9 @@ public:
     VcaLook()
     {
         using namespace VcaColours;
-        setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff1c3768));
+        setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff1a3a58));
         setColour (juce::PopupMenu::textColourId, legend);
-        setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xff3a6cc4));
+        setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xff3a78a8));
         setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
         setColour (juce::TextButton::buttonColourId, panelEdge);
         setColour (juce::TextButton::textColourOffId, legend);
@@ -70,38 +70,54 @@ public:
             g.fillEllipse (circle (r + (float) i * 0.9f, 1.5f + i * 0.6f, 2.5f + i * 0.9f));
         }
 
-        // knurled skirt
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff4a4a50), c.x - r, c.y - r, juce::Colour (0xff050506), c.x + r * 0.6f, c.y + r, false));
-        g.fillEllipse (circle (r));
-        for (int i = 0; i < 60; ++i)
-        {
-            const float a = (float) i * juce::MathConstants<float>::twoPi / 60.0f;
-            const float lit = 0.5f + 0.5f * std::cos (a + juce::MathConstants<float>::pi * 0.25f);   // brighter towards top left
-            g.setColour (juce::Colours::white.withAlpha (0.04f + 0.16f * lit * lit));
-            g.drawLine ({ c.getPointOnCircumference (r * 0.84f, a), c.getPointOnCircumference (r - 0.8f, a) }, 0.9f);
-        }
-
-        // cap: dished black with a soft top-left highlight
-        const float cr = r * 0.8f;
-        g.setColour (juce::Colours::black.withAlpha (0.6f));
-        g.fillEllipse (circle (cr + 1.2f, 0.0f, 0.8f));
-        juce::ColourGradient cap (juce::Colour (0xff3c3c42), c.x - cr * 0.45f, c.y - cr * 0.55f, juce::Colour (0xff09090b), c.x + cr * 0.6f, c.y + cr * 0.8f, true);
-        g.setGradientFill (cap);
-        g.fillEllipse (circle (cr));
-        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.28f), c.x, c.y - cr, juce::Colours::white.withAlpha (0.0f), c.x, c.y, false));
-        g.drawEllipse (circle (cr - 0.6f), 1.0f);
-        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.16f), c.x - cr * 0.35f, c.y - cr * 0.45f,
-                                                 juce::Colours::white.withAlpha (0.0f), c.x - cr * 0.35f + cr * 0.55f, c.y - cr * 0.45f, true));
-        g.fillEllipse (circle (cr * 0.6f, -cr * 0.3f, -cr * 0.38f));
-
-        // white pointer line, slightly raised
         const auto a = startAngle + pos * (endAngle - startAngle);
+
+        // round base skirt, like the unit's knobs: a plain black disc under the fluted cap
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a3b3f), c.x - r, c.y - r, juce::Colour (0xff060607), c.x + r * 0.6f, c.y + r, false));
+        g.fillEllipse (circle (r));
+        g.setColour (juce::Colours::white.withAlpha (0.10f));
+        g.drawEllipse (circle (r - 0.6f), 0.8f);
+
+        // fluted seven-lobe star cap that turns with the knob
+        const float cr = r * 0.92f;
+        juce::Path star;
+        constexpr int lobes = 7, pts = 140;
+        for (int i = 0; i <= pts; ++i)
+        {
+            const float t = (float) i * juce::MathConstants<float>::twoPi / (float) pts;
+            const float rr = cr * (0.86f + 0.14f * std::cos ((float) lobes * (t - a)));
+            const auto pt = c.getPointOnCircumference (rr, t);
+            if (i == 0) star.startNewSubPath (pt); else star.lineTo (pt);
+        }
+        star.closeSubPath();
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.fillPath (star, juce::AffineTransform::translation (0.8f, 1.4f));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff35363a), c.x - cr * 0.6f, c.y - cr * 0.7f, juce::Colour (0xff070708), c.x + cr * 0.5f, c.y + cr * 0.8f, false));
+        g.fillPath (star);
+        // lobe flutes: lighter on the side facing the light (top left)
+        for (int k = 0; k < lobes; ++k)
+        {
+            const float t = a + (float) k * juce::MathConstants<float>::twoPi / (float) lobes;
+            const float lit = 0.5f + 0.5f * std::cos (t + juce::MathConstants<float>::pi * 0.25f);
+            g.setColour (juce::Colours::white.withAlpha (0.03f + 0.13f * lit * lit));
+            g.drawLine ({ c.getPointOnCircumference (cr * 0.55f, t), c.getPointOnCircumference (cr * 0.97f, t) }, 2.2f);
+        }
+        g.setColour (juce::Colours::white.withAlpha (0.14f));
+        g.strokePath (star, juce::PathStrokeType (0.8f));
+        // satin top with a soft highlight
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.13f), c.x - cr * 0.3f, c.y - cr * 0.4f,
+                                                 juce::Colours::white.withAlpha (0.0f), c.x - cr * 0.3f + cr * 0.6f, c.y - cr * 0.4f, true));
+        g.fillEllipse (circle (cr * 0.62f, -cr * 0.22f, -cr * 0.3f));
+
+        // white pointer line from near the centre to the edge, a little worn
         juce::Path p;
-        p.addRoundedRectangle (-1.4f, -r + 1.5f, 2.8f, r * 0.62f, 1.4f);
-        g.setColour (juce::Colours::black.withAlpha (0.4f));
+        p.addRoundedRectangle (-1.6f, -cr * 0.86f, 3.2f, cr * 0.66f, 1.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.45f));
         g.fillPath (p, juce::AffineTransform::rotation (a).translated (c.translated (0.6f, 0.9f)));
-        g.setColour (legend);
+        g.setColour (juce::Colour (0xffece8dc));
         g.fillPath (p, juce::AffineTransform::rotation (a).translated (c));
+        g.setColour (juce::Colour (0xff8a867c).withAlpha (0.5f));
+        g.fillEllipse (juce::Rectangle<float> (1.4f, 1.2f).withCentre (c.getPointOnCircumference (cr * 0.6f, a).translated (0.4f, 0.0f)));
     }
 
     void drawPopupMenuBackground (juce::Graphics& g, int w, int h) override

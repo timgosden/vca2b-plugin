@@ -78,11 +78,12 @@ struct Profile
     std::string name = "Manual defaults";
 
     // Dial 0 means OFF for both thresholds.
-    DialTable thresholdDbu { { { 0.0f, 40.0f }, { 0.01f, 20.0f }, { 10.0f, -20.0f } }, false };
-    DialTable ratio        { { { 0.0f, 1.6f }, { 10.0f, 20.0f } }, true };
-    DialTable attackMs     { { { 0.0f, 0.2f }, { 10.0f, 70.0f } }, true };
-    DialTable releaseS     { { { 0.0f, 0.07f }, { 10.0f, 2.0f } }, true };
-    DialTable limThresholdDbu { { { 0.0f, 40.0f }, { 0.01f, 20.0f }, { 10.0f, 0.0f } }, false };
+    // defaults follow the printed panel marks; the fitted profile replaces them
+    DialTable thresholdDbu { { { 0.0f, 40.0f }, { 0.01f, 22.0f }, { 2.0f, 16.0f }, { 3.5f, 10.0f }, { 5.0f, 7.0f }, { 6.5f, 3.0f }, { 8.0f, -5.0f }, { 10.0f, -10.0f } }, false };
+    DialTable ratio        { { { 0.0f, 1.6f }, { 2.0f, 1.8f }, { 4.0f, 3.0f }, { 6.0f, 6.0f }, { 8.0f, 15.0f }, { 10.0f, 20.0f } }, true };
+    DialTable attackMs     { { { 0.0f, 0.2f }, { 2.0f, 0.4f }, { 3.5f, 2.0f }, { 5.0f, 6.0f }, { 6.5f, 25.0f }, { 8.0f, 50.0f }, { 10.0f, 70.0f } }, true };
+    DialTable releaseS     { { { 0.0f, 0.07f }, { 2.0f, 0.08f }, { 3.5f, 0.15f }, { 5.0f, 0.25f }, { 6.5f, 0.8f }, { 8.0f, 1.5f }, { 10.0f, 2.0f } }, true };
+    DialTable limThresholdDbu { { { 0.0f, 40.0f }, { 0.01f, 26.0f }, { 2.0f, 21.0f }, { 3.5f, 12.0f }, { 5.0f, 8.0f }, { 6.5f, 5.0f }, { 8.0f, 2.0f }, { 10.0f, 0.0f } }, false };
 
     // Gain reduction (dB) at equal steps of the control voltage (0.5 V per step, 5 V = 20 dB).
     std::vector<float> controlCurve { 0.0f, 0.5f, 1.0f, 1.5f, 2.5f, 3.5f, 5.5f, 8.0f, 11.0f, 15.0f, 20.0f };

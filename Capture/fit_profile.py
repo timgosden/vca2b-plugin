@@ -213,6 +213,19 @@ def sanity_checks(passes, dry, meta, unit_db, loop_db=None):
                      "set differently. Left out; redo it.")
             drop(q, key)
             changed = True
+        # neighbouring dial positions must actually differ: two passes giving the same answer
+        # means one of them had the knob somewhere else
+        pts = [(d, q) for d, q in pts if value_of(q, key) is not None]
+        for (d0, q0), (d1, q1) in zip(pts, pts[1:]):
+            v0, v1 = value_of(q0, key), value_of(q1, key)
+            if v0 is None or v1 is None:
+                continue
+            same = abs(v1 - v0) < 0.8 if key == "threshold_dbu" else abs(np.log(v1 / v0)) < 0.05
+            if same and d1 - d0 >= 2.0:
+                bad = q1 if q1.get("full") and not q0.get("full") else q0 if q0.get("full") else q1
+                w.append(f"passes {q0['id']} and {q1['id']}: {sweep} at {d0:g} and {d1:g} gave the same result, so one "
+                         f"knob was set wrong. Pass {bad['id']} left out; redo both to be sure.")
+                drop(bad, key)
     return w
 
 def compare_passes(passes, w):
@@ -277,7 +290,7 @@ def main():
         s = {k: p.get(k, v) for k, v in defaults.items()}
         # channel 2 passes only check the match between the two sides, they don't feed the tables
         sweep = "channel2" if int(p.get("channel", 1)) != 1 else p.get("sweep", "")
-        passes.append(dict(id=p["id"], sweep=sweep, loopback=p.get("loopback", False), settings=s, y=y, lag=lag))
+        passes.append(dict(id=p["id"], full=p.get("set") == "full", sweep=sweep, loopback=p.get("loopback", False), settings=s, y=y, lag=lag))
         print(f"pass {p['id']}: latency {lag} samples")
 
     # Interface correction from the loopback, unit's own gain from the compressor-off pass
@@ -302,8 +315,9 @@ def main():
             continue
         pts = staircase_points(dry, q["y"], meta)
         lim_only = "limiter" in q["sweep"]
-        st = fit_static(pts, unit_db, ratio_fixed=20.0 if lim_only else None)
-        gr, b = gr_envelope(dry, q["y"], meta, unit_db)
+        ref = unit_db + float(q["settings"]["output"])   # the output knob is plain gain after the loop
+        st = fit_static(pts, ref, ratio_fixed=20.0 if lim_only else None)
+        gr, b = gr_envelope(dry, q["y"], meta, ref)
         tc = time_constants(gr, b)
         q.update(points=pts, static=st, times=tc, gr=gr)
         report["passes"][q["id"]] = dict(settings=q["settings"], static=st, times=tc)
@@ -363,9 +377,16 @@ def main():
         prof["presets"] = [{k: v for k, v in p.items() if not k.startswith("_")} for p in presets]
 
     if args.render:
-        refine_static(args.render, prof, passes, dry, meta, unit_db)
-        refine_colour(args.render, prof, passes, dry, meta, unit_db)
-        refine_times(args.render, prof, passes, dry, meta, unit_db)
+        # The measured 63 % attack is the closed loop's, a few times faster than the RC network.
+        if "attack_ms" in prof:
+            prof["attack_ms"] = [[d, 2.5 * v] for d, v in prof["attack_ms"]]
+        # Each stage leans on the others (heavy gain reduction distorts, the attack shapes the
+        # release tails), so go round twice: colour, static curves, then the timings.
+        for rnd in (1, 2):
+            print(f"--- model fit, round {rnd}")
+            refine_colour(args.render, prof, passes, dry, meta, unit_db)
+            refine_static(args.render, prof, passes, dry, meta, unit_db)
+            refine_times(args.render, prof, passes, dry, meta, unit_db, narrow=rnd > 1)
         refine_presets(args.render, prof, passes, dry, meta, unit_db)
         report["model_check"] = model_check(args.render, prof, passes, dry, meta, unit_db)
         errs = {k: v for k, v in report["model_check"].items()}
@@ -409,7 +430,7 @@ def model_check(binary, prof, passes, dry, meta, unit_db):
             if "gr" not in q:
                 continue
             y = render(binary, prof, q["settings"], dp, tmp) * 10 ** (unit_db / 20)
-            gm, _ = gr_envelope(dry, y, meta, unit_db)
+            gm, _ = gr_envelope(dry, y, meta, unit_db + float(q["settings"]["output"]))
             res[q["id"]] = float(np.sqrt(np.mean((gm - q["gr"]) ** 2)))
             print(f"model check pass {q['id']}: GR envelope error {res[q['id']]:.2f} dB rms")
     return res
@@ -448,7 +469,7 @@ def refine_colour(binary, prof, passes, dry, meta, unit_db):
     from the imbalance left after trimming. Fitted with the component model itself."""
     from scipy.optimize import minimize_scalar
     qs = [q for q in passes if q.get("points") and q.get("static") and "channel2" not in q["sweep"]
-          and q["settings"]["mode"] == "manual" and float(q["settings"]["ratio"]) >= 5][:3]
+          and q["settings"]["mode"] == "manual" and float(q["settings"]["ratio"]) >= 5][:2]
     if not qs:
         return
     prof.setdefault("colour", {})
@@ -474,7 +495,7 @@ def refine_colour(binary, prof, passes, dry, meta, unit_db):
         prof["colour"]["cell_imbalance"] = float(r.x)
         print(f"cell imbalance {100 * r.x:.2f} % (H2 err {np.sqrt(r.fun):.1f} dB)")
 
-def refine_times(binary, prof, passes, dry, meta, unit_db):
+def refine_times(binary, prof, passes, dry, meta, unit_db, narrow=False):
     """Adjusts each measured attack and release table point so the model's envelope matches the take."""
     from scipy.optimize import minimize_scalar
     with tempfile.TemporaryDirectory() as tmp:
@@ -492,12 +513,13 @@ def refine_times(binary, prof, passes, dry, meta, unit_db):
                 def cost(lv):
                     trial = json.loads(json.dumps(prof)); trial[key][i][1] = float(np.exp(lv))
                     y = render(binary, trial, q["settings"], dp, tmp) * 10 ** (unit_db / 20)
-                    gm, _ = gr_envelope(dry, y, meta, unit_db)
+                    gm, _ = gr_envelope(dry, y, meta, unit_db + float(q["settings"]["output"]))
                     return float(np.mean((gm - q["gr"]) ** 2))
                 # The feedback loop closes faster than the RC itself, so the measured attack can be a
                 # few times shorter than the network's time constant: search wide, upwards for attack.
                 lv = np.log(val)
-                lo, hi = (lv - 0.5, lv + 1.8) if key == "attack_ms" else (lv - 0.7, lv + 0.7)
+                span = 0.35 if narrow else 1.0
+                lo, hi = lv - span, lv + span
                 r = minimize_scalar(cost, bounds=(lo, hi), method="bounded", options={"xatol": 0.02, "maxiter": 18})
                 prof[key][i][1] = float(np.exp(r.x))
                 print(f"{key} dial {dial}: {val:.3g} -> {prof[key][i][1]:.3g}")
@@ -522,7 +544,7 @@ def refine_presets(binary, prof, passes, dry, meta, unit_db):
                 trial = json.loads(json.dumps(prof))
                 trial["presets"][n - 1] = {"attack_ms": float(v[-1]), "release_s": list(v[:stages]), "charge_s": list(v[stages:-1])}
                 y = render(binary, trial, q["settings"], dp, tmp) * 10 ** (unit_db / 20)
-                gm, _ = gr_envelope(dry, y, meta, unit_db)
+                gm, _ = gr_envelope(dry, y, meta, unit_db + float(q["settings"]["output"]))
                 return float(np.mean((gm - q["gr"]) ** 2))
             r = minimize(cost, x0, method="Nelder-Mead", options={"maxfev": 40 + 30 * stages, "xatol": 0.03, "fatol": 0.002, "initial_simplex": simplex})
             v = np.exp(r.x)

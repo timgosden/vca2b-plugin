@@ -5,10 +5,10 @@
 // black pointer knobs, chrome bat toggles, green LED gain reduction meters, red jewel lamp.
 namespace VcaColours
 {
-    const juce::Colour panel     { 0xff24509f };
-    const juce::Colour panelEdge { 0xff1b3f80 };
+    const juce::Colour panel     { 0xff5c6168 };
+    const juce::Colour panelEdge { 0xff464a51 };
     const juce::Colour legend    { 0xfff2f4f8 };
-    const juce::Colour dimLegend { 0xffb9c6e0 };
+    const juce::Colour dimLegend { 0xffcdd1d7 };
     const juce::Colour knob      { 0xff101012 };
     const juce::Colour knobEdge  { 0xff2c2c30 };
     const juce::Colour chrome    { 0xffd9dbe0 };
@@ -26,9 +26,9 @@ public:
     VcaLook()
     {
         using namespace VcaColours;
-        setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff1c3768));
+        setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff2e3137));
         setColour (juce::PopupMenu::textColourId, legend);
-        setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xff3a6cc4));
+        setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xff70757e));
         setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
         setColour (juce::TextButton::buttonColourId, panelEdge);
         setColour (juce::TextButton::textColourOffId, legend);

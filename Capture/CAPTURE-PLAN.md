@@ -6,7 +6,8 @@ Everything the plugin does is driven by a profile. These captures replace the ma
 
 - The LCA 2B, one interface line output and one line input, two cables.
 - **VCA2B Capture** (installed to ~/Applications by the plugin's install script).
-- About 45 minutes. Channel 1 only.
+- Quick set: about 25 minutes (19 passes, channel 1). Full set: about 45 minutes (33 passes, adds channel 2 and its own NAM capture).
+- The NAM trainer's standard `input.wav` for the NAM pass (free download from the NAM trainer page).
 
 ## Steps
 
@@ -22,16 +23,29 @@ Everything the plugin does is driven by a profile. These captures replace the ma
 
 ## What each pass measures
 
+Quick set (enough to fit the model; the schematic fills in between the knob positions):
+
 | Passes | What changes | What's measured |
 |---|---|---|
 | 00 | loopback, no unit | the interface on its own (removed from the rest) |
-| 01 | compressor and limiter off | unit gain, frequency response, tube colour |
-| 02-05 | threshold 2.5 / 5 / 7.5 / 10 | threshold law, knee |
-| 06-09 | ratio 0 / 2.5 / 7.5 / 10 | ratio law |
-| 10-13 | attack 0 / 2.5 / 7.5 / 10 | attack law |
-| 14-17 | release 0 / 2.5 / 7.5 / 10 | release law |
-| 18-23 | presets 1-6 | preset attack and (programme-dependent) release |
-| 24-27 | limiter 2.5 / 5 / 7.5 / 10 | limiter threshold law, attack, release |
+| 01 | compressor and limiter off | unit gain, frequency response, round trip delay |
+| 02 | NAM pass, same settings | NAM training take: tubes and transformers |
+| 03 | centre (all knobs at 5) | reference point for every law |
+| 04 | threshold 10 | threshold law |
+| 05-06 | ratio 0 / 10 | ratio law |
+| 07-08 | attack 0 / 10 | attack law |
+| 09-10 | release 0 / 10 | release law |
+| 11-16 | presets 1-6 | preset attack and (programme-dependent) release |
+| 17-18 | limiter 5 / 10 | limiter threshold law, attack, release |
+
+Full set (optional, any time later):
+
+| Passes | What changes |
+|---|---|
+| 19-28 | the 2.5 and 7.5 positions of threshold, ratio, attack, release and limiter |
+| 29 | output +10 at the centre setting (checks the output knob is outside the loop) |
+| 30-31 | channel 2, off and centre (checks the two sides match) |
+| 32 | NAM capture of channel 2: each side gets its own colour (load it as the channel 2 capture in SETUP) |
 
 The test signal (`VCA2B-capture-signal.flac`, 80 s): a quiet start marker, a 1 kHz staircase from -48 to -2 dBFS (static curve and harmonics), 1 kHz bursts of 50 ms to 3 s on a quiet carrier (attack and release, and how release depends on programme length), a sweep, low and mid tones, pink noise and drum-like hits.
 
@@ -41,8 +55,8 @@ The test signal (`VCA2B-capture-signal.flac`, 80 s): a quiet start marker, a 1 k
 python3 Capture/fit_profile.py "~/Music/VCA2B Captures/<date>" --render build/vca2b-render
 ```
 
-Writes `VCA2B-profile.json` (load it in the plugin's SETUP) and a report. The fitter reads the curves directly, then renders every pass through the plugin's own model and nudges the timings until the gain reduction envelopes match. Tested on simulated captures with a known answer (`simulate_captures.py`): thresholds within 0.1 dB, ratios within 5 %, attack and release within a few %, presets including the multi-stage releases.
+Writes `VCA2B-profile.json` (load it in the plugin's SETUP), a report, and `VCA2B-fit-checks.txt`: any take that breaks the knob order, falls outside what the circuit can do, or that the model can't match is left out and listed with the pass to redo. The fitter reads the curves directly, then renders every pass through the plugin's own model and nudges the timings until the gain reduction envelopes match. Tested on simulated captures with a known answer (`simulate_captures.py`): thresholds within 0.1 dB, ratios within 2 %, releases within a few %.
 
 ## NAM capture (tube colour)
 
-With the compressor and limiter off (pass 01 settings), re-amp the standard NAM training input through the unit and train a model (TONE3000 or the NAM trainer). Load the .nam in SETUP and choose Tube colour: NAM capture. The plugin uses the .nam file's level metadata, so record it with the same interface levels.
+Pass 02 plays the NAM trainer's `input.wav` through the unit with the compressor and limiter off and saves `nam-input.wav` and `nam-output.wav`, lined up using the delay measured on pass 01. Train them with the NAM trainer or TONE3000, load the .nam in SETUP and choose Tube colour: NAM capture. Enter the same interface levels in the trainer so the .nam carries the right level metadata.

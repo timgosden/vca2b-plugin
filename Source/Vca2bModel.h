@@ -131,6 +131,7 @@ struct ChannelSettings
     float limiterDial = 0.0f;     // 0..10, 0 = off
     int link = 0;                 // 0 off, 1 = LINK 1, 2 = LINK 2
     bool bypass = false;
+    float sidechainHpfHz = 0.0f;  // extra (not on the hardware): high-pass on the detector, 0 = off
 };
 
 // The solved tube stage tables for a profile. Building takes a few hundred ms, so callers on a
@@ -154,7 +155,6 @@ class Engine
 public:
     static constexpr int maxChannels = 2;
 
-    Engine();
 
     void prepare (double sampleRate);
     void reset();
@@ -164,9 +164,12 @@ public:
     void setSettings (int ch, const ChannelSettings& s) { settings[(size_t) ch] = s; dirty = true; }
     void setDbuAtZeroDbfs (float dbu) { dbuAt0 = dbu; dirty = true; }
     void setTubeColour (bool on) { tubeColour = on; }
+    // THD control (extra): scales the tube stages' drive, 0..2. Gain stays the same.
+    void setColourAmount (float a) { colourAmount = std::clamp (a, 0.0f, 2.0f); }
 
     // In-place, numChannels 1 or 2.
-    void process (float* const* data, int numChannels, int numSamples);
+    // 'key', if given, replaces each channel's detector input (external side chain, same scaling as data).
+    void process (float* const* data, int numChannels, int numSamples, const float* const* key = nullptr);
 
     float getGainReductionDb (int ch) const { return meterGr[(size_t) ch]; }
     bool isLimiting (int ch) const { return meterLim[(size_t) ch]; }
@@ -182,7 +185,8 @@ private:
 
     struct Channel
     {
-        OnePole inHp, outHp, outLp, xfmrBand, dcBlock;
+        OnePole inHp, outHp, outLp, xfmrBand, dcBlock, scHp1, scHp2;
+        bool scHpOn = false;
         std::array<float, 3> env {};     // compressor control voltage stages (in meter steps)
         float limEnv = 0.0f;             // limiter control voltage (in meter steps)
         float lastCell = 0.0f;           // side chain tap (gain cell output, before makeup), previous sample
@@ -215,6 +219,7 @@ private:
     float dbuAt0 = 18.0f;
     float bypassStep = 0.001f;
     bool tubeColour = true;
+    float colourAmount = 1.0f;
     bool dirty = true;
 };
 

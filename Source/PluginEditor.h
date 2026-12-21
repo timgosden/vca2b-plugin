@@ -76,7 +76,7 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
 
-    static constexpr int panelWidth = 1320, panelHeight = 300;
+    static constexpr int panelWidth = 1200, panelHeight = 270;
     void showSetupForScreenshot() { setupOpen = true; updateSetup(); }
 
 private:
@@ -96,7 +96,7 @@ private:
     struct Channel
     {
         std::unique_ptr<PanelKnob> output, ratio, threshold, attack, release, preset, limiter;
-        std::unique_ptr<PanelToggle> mode, link, bypass;
+        std::unique_ptr<PanelToggle> mode;
         GrMeter meter;
         bool limLed = false;
     };
@@ -128,12 +128,68 @@ private:
     juce::String statusText;
 };
 
+// Graphite strip along the top with the extras: presets, A/B, undo, trims, mix, THD, auto makeup,
+// stereo, side chain, matched bypass, quality, tube colour and setup. Not part of the hardware.
+class TopBar : public juce::Component, private juce::Timer
+{
+public:
+    explicit TopBar (Vca2bProcessor&);
+    ~TopBar() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    static constexpr int height = 46;
+
+private:
+    struct BarLook : juce::LookAndFeel_V4
+    {
+        BarLook();
+        void drawRotarySlider (juce::Graphics&, int, int, int, int, float, float, float, juce::Slider&) override;
+        void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
+        void drawButtonText (juce::Graphics&, juce::TextButton&, bool, bool) override;
+        void drawComboBox (juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
+        juce::Font getComboBoxFont (juce::ComboBox&) override;
+        juce::Font getPopupMenuFont() override;
+        void positionComboBoxText (juce::ComboBox&, juce::Label&) override;
+    };
+
+    struct MiniKnob
+    {
+        juce::Slider slider;
+        juce::String name;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+    };
+
+    void timerCallback() override;
+    void refreshPresetList();
+    void showSetupMenu();
+    void stepPreset (int delta);
+
+    Vca2bProcessor& proc;
+    BarLook look;
+    juce::TextButton prevButton { "<" }, nextButton { ">" }, saveButton { "SAVE" };
+    juce::ComboBox presetBox;
+    juce::Array<juce::File> userPresets;
+    juce::TextButton aButton { "A" }, bButton { "B" }, copyButton { "A>B" };
+    juce::TextButton undoButton { "UNDO" }, redoButton { "REDO" };
+    std::array<MiniKnob, 4> knobs;   // IN, THD, MIX, OUT
+    juce::TextButton autoButton { "AUTO" }, linkButton { "LINK" }, msButton { "M/S" }, keyButton { "KEY" }, matchButton { "MATCH" };
+    juce::ComboBox hpfBox, qualityBox, colourBox;
+    juce::TextButton setupButton { "SETUP" };
+    std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>> buttonAttachments;
+    std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> boxAttachments;
+    std::unique_ptr<juce::FileChooser> chooser;
+    std::array<float, 4> meters {};   // in L/R, out L/R (decaying peaks)
+    juce::String note;                // short message shown in the preset box tooltip area
+};
+
 class Vca2bEditor : public juce::AudioProcessorEditor
 {
 public:
     explicit Vca2bEditor (Vca2bProcessor&);
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
 
 private:
+    TopBar bar;
     Vca2bPanel panel;
 };

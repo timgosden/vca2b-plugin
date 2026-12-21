@@ -17,7 +17,8 @@ struct Pass
 {
     juce::String id, what, sweep;
     bool loopback = false;
-    bool full = false;              // part of the optional Full set (after the Quick set)
+    bool full = false;
+    int channel = 1;              // part of the optional Full set (after the Quick set)
     bool nam = false;               // plays the standard NAM training input instead of the test signal
     juce::NamedValueSet settings;   // threshold ratio attack release output mode preset limiter
 };
@@ -36,6 +37,7 @@ static std::vector<Pass> loadPasses()
         pass.loopback = (bool) p.getProperty ("loopback", false);
         pass.nam = (bool) p.getProperty ("nam", false);
         pass.full = p.getProperty ("set", "quick").toString() == "full";
+        pass.channel = (int) p.getProperty ("channel", 1);
         if (defaults != nullptr)
             for (const auto& kv : defaults->getProperties())
                 pass.settings.set (kv.name, p.hasProperty (kv.name) ? p.getProperty (kv.name, {}) : kv.value);
@@ -651,7 +653,7 @@ private:
             // The trainer wants the output exactly as long as the input and lined up with it.
             juce::AudioBuffer<float> aligned (1, namInput.getNumSamples());
             aligned.copyFrom (0, 0, rig.take, 0, latency, namInput.getNumSamples());
-            writeWav (folder.getChildFile ("nam-output.wav"), aligned);
+            writeWav (folder.getChildFile (p.channel == 2 ? "nam-output-ch2.wav" : "nam-output.wav"), aligned);
             writeWav (folder.getChildFile ("nam-input.wav"), namInput);
         }
 

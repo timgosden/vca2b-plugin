@@ -159,7 +159,7 @@ void GrMeter::paint (juce::Graphics& g)
     const auto b = getLocalBounds().toFloat().reduced (0.0f, 4.0f);
     {   // recessed smoked window behind the LEDs
         const auto win = juce::Rectangle<float> (b.getRight() - 15.0f, b.getY() - 4.0f, 19.0f, b.getHeight() + 8.0f);
-        g.setColour (juce::Colour (0xff0a1426));
+        g.setColour (juce::Colour (0xff0d0f12));
         g.fillRoundedRectangle (win, 2.5f);
         g.setColour (juce::Colours::black.withAlpha (0.5f));
         g.drawRoundedRectangle (win.translated (0.0f, -0.5f), 2.5f, 1.0f);
@@ -262,12 +262,10 @@ Vca2bPanel::Vca2bPanel (Vca2bProcessor& p) : proc (p)
             [this] (float v) { return v < 0.01f ? juce::String ("OFF") : fmt (proc.getProfile().limThresholdDbu (v), 1) + " dBu"; });
 
         k.mode = std::make_unique<PanelToggle> (st, id ("mode"), juce::StringArray { "manual", "preset" }, std::vector<int> { 0, 1 });
-        k.link = std::make_unique<PanelToggle> (st, id ("link"), juce::StringArray { "link 1", "off", "link 2" }, std::vector<int> { 1, 0, 2 });
-        k.bypass = std::make_unique<PanelToggle> (st, id ("bypass"), juce::StringArray { "bypass", "in" }, std::vector<int> { 1, 0 });
 
         for (auto* comp : std::initializer_list<juce::Component*> { k.output.get(), k.ratio.get(), k.threshold.get(), k.attack.get(),
                                                                      k.release.get(), k.preset.get(), k.limiter.get(), k.mode.get(),
-                                                                     k.link.get(), k.bypass.get(), &k.meter })
+                                                                     &k.meter })
             addAndMakeVisible (comp);
     }
 
@@ -360,8 +358,8 @@ void Vca2bPanel::updateSetup()
 }
 
 // Layout constants (panel coordinates)
-static constexpr float chanX[2] = { 196.0f, 676.0f };
-static constexpr float rowTop = 96.0f, rowBottom = 208.0f;
+static constexpr float chanX[2] = { 172.0f, 638.0f };
+static constexpr float rowTop = 86.0f, rowBottom = 194.0f;
 
 void Vca2bPanel::resized()
 {
@@ -384,8 +382,6 @@ void Vca2bPanel::resized()
         place (*k.limiter, x0 + 398.0f, rowTop, kw, kh, off);
         k.meter.setBounds (juce::Rectangle<float> (40.0f, 92.0f).withCentre ({ x0 + 308.0f, rowTop - 2.0f }).toNearestInt());
         place (*k.mode, x0 + 310.0f, rowBottom - 4.0f, 50.0f, 62.0f, 0.0f);
-        place (*k.link, x0 + 382.0f, rowBottom - 4.0f, 70.0f, 62.0f, 0.0f);
-        place (*k.bypass, x0 + 442.0f, rowBottom - 4.0f, 50.0f, 62.0f, 0.0f);
     }
 
     setupPanel.setBounds (juce::Rectangle<int> (640, 150).withCentre ({ panelWidth / 2, panelHeight / 2 }));
@@ -417,8 +413,8 @@ void Vca2bPanel::resized()
     }
 }
 
-juce::Rectangle<float> Vca2bPanel::powerSwitchBounds() const { return juce::Rectangle<float> (60.0f, 60.0f).withCentre ({ 1198.0f, rowBottom - 6.0f }); }
-juce::Rectangle<float> Vca2bPanel::setupBounds() const { return { 1130.0f, 266.0f, 60.0f, 16.0f }; }
+juce::Rectangle<float> Vca2bPanel::powerSwitchBounds() const { return juce::Rectangle<float> (60.0f, 60.0f).withCentre ({ 1140.0f, rowBottom - 6.0f }); }
+juce::Rectangle<float> Vca2bPanel::setupBounds() const { return { 1110.0f, 248.0f, 60.0f, 16.0f }; }
 
 void Vca2bPanel::mouseDown (const juce::MouseEvent& e)
 {
@@ -431,11 +427,6 @@ void Vca2bPanel::mouseDown (const juce::MouseEvent& e)
             p->endChangeGesture();
         }
         repaint();
-    }
-    else if (setupBounds().expanded (6.0f).contains (e.position))
-    {
-        setupOpen = ! setupOpen;
-        updateSetup();
     }
     else if (setupOpen && ! setupPanel.getBounds().toFloat().contains (e.position))
     {
@@ -464,15 +455,15 @@ void Vca2bPanel::paintChannel (juce::Graphics& g, int c, float x0)
     const auto n = juce::String (c + 1);
     g.setColour (legend);
     g.setFont (VcaLook::font (10.5f, true));
-    g.drawText ("COMPRESSOR " + n, juce::Rectangle<float> (x0 + 42.0f, 26.0f, 200.0f, 14.0f), juce::Justification::centred);
-    g.drawText ("LIMITER " + n, juce::Rectangle<float> (x0 + 348.0f, 26.0f, 100.0f, 14.0f), juce::Justification::centred);
+    g.drawText ("COMPRESSOR " + n, juce::Rectangle<float> (x0 + 42.0f, 18.0f, 200.0f, 14.0f), juce::Justification::centred);
+    g.drawText ("LIMITER " + n, juce::Rectangle<float> (x0 + 348.0f, 18.0f, 100.0f, 14.0f), juce::Justification::centred);
     g.setColour (legend.withAlpha (0.5f));
-    g.drawLine (x0 + 20.0f, 33.0f, x0 + 92.0f, 33.0f, 0.8f);
-    g.drawLine (x0 + 192.0f, 33.0f, x0 + 264.0f, 33.0f, 0.8f);
+    g.drawLine (x0 + 20.0f, 25.0f, x0 + 92.0f, 25.0f, 0.8f);
+    g.drawLine (x0 + 192.0f, 25.0f, x0 + 264.0f, 25.0f, 0.8f);
 
     g.setColour (legend);
     g.setFont (VcaLook::font (8.0f));
-    g.drawText ("GR dB", juce::Rectangle<float> (x0 + 286.0f, 140.0f, 40.0f, 10.0f), juce::Justification::centred);
+    g.drawText ("GR dB", juce::Rectangle<float> (x0 + 286.0f, 130.0f, 40.0f, 10.0f), juce::Justification::centred);
 
     // limiter LED
     const auto ledC = juce::Point<float> (chanX[c] + 350.0f, rowTop - 36.0f);
@@ -494,7 +485,7 @@ void Vca2bPanel::paintPower (juce::Graphics& g)
     const bool on = proc.params.getRawParameterValue (ParamIds::power)->load() > 0.5f;
 
     // jewel lamp with a chrome bezel
-    const auto lc = juce::Point<float> (1198.0f, rowTop - 8.0f);
+    const auto lc = juce::Point<float> (1140.0f, rowTop - 8.0f);
     g.setColour (juce::Colours::black.withAlpha (0.35f));
     g.fillEllipse (juce::Rectangle<float> (36.0f, 36.0f).withCentre (lc.translated (0.0f, 2.0f)));
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff6f7f9), lc.x - 12.0f, lc.y - 12.0f, juce::Colour (0xff62666d), lc.x + 12.0f, lc.y + 14.0f, false));
@@ -542,14 +533,9 @@ void Vca2bPanel::paintPower (juce::Graphics& g)
     line.addRoundedRectangle (-1.2f, -26.0f, 2.4f, 16.0f, 1.2f);
     g.setColour (legend);
     g.fillPath (line, juce::AffineTransform::rotation (a).translated (c));
-
-    // setup
-    g.setColour (setupOpen ? legend : dimLegend);
-    g.setFont (VcaLook::font (9.0f, true));
-    g.drawText ("SETUP", setupBounds(), juce::Justification::centred);
 }
 
-// Blue anodised aluminium: vertical light falloff, fine horizontal brushing, a soft sheen and bevelled edges.
+// Grey anodised aluminium: vertical light falloff, fine horizontal brushing, a soft sheen and bevelled edges.
 juce::Image Vca2bPanel::makeFaceImage (int w, int h)
 {
     constexpr int scale = 2;
@@ -557,7 +543,7 @@ juce::Image Vca2bPanel::makeFaceImage (int w, int h)
     juce::Image img (juce::Image::ARGB, W, H, true);
     {
         juce::Graphics g (img);
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3263b8), 0.0f, 0.0f, juce::Colour (0xff1d4389), 0.0f, (float) H, false));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff747980), 0.0f, 0.0f, juce::Colour (0xff4b4f56), 0.0f, (float) H, false));
         g.fillAll();
     }
     // brushing: per-row brightness drift plus random streaks
@@ -623,13 +609,13 @@ void Vca2bPanel::paint (juce::Graphics& g)
     // name, plain text
     g.setColour (juce::Colours::black.withAlpha (0.25f));
     g.setFont (VcaLook::font (26.0f, true));
-    g.drawText ("TUBE-TONE", juce::Rectangle<float> (58.0f, 105.0f, 150.0f, 30.0f), juce::Justification::centredLeft);
+    g.drawText ("TUBE-TONE", juce::Rectangle<float> (32.0f, 95.0f, 150.0f, 30.0f), juce::Justification::centredLeft);
     g.setColour (legend);
-    g.drawText ("TUBE-TONE", juce::Rectangle<float> (58.0f, 104.0f, 150.0f, 30.0f), juce::Justification::centredLeft);
+    g.drawText ("TUBE-TONE", juce::Rectangle<float> (32.0f, 94.0f, 150.0f, 30.0f), juce::Justification::centredLeft);
     g.setFont (VcaLook::font (10.0f, true));
-    g.drawText ("COMPRESSOR   VCA-2B", juce::Rectangle<float> (60.0f, 136.0f, 150.0f, 13.0f), juce::Justification::centredLeft);
+    g.drawText ("COMPRESSOR   VCA-2B", juce::Rectangle<float> (34.0f, 126.0f, 150.0f, 13.0f), juce::Justification::centredLeft);
     g.setFont (VcaLook::font (10.0f));
-    g.drawText ("NORCOAST AUDIO", juce::Rectangle<float> (60.0f, 151.0f, 150.0f, 13.0f), juce::Justification::centredLeft);
+    g.drawText ("NORCOAST AUDIO", juce::Rectangle<float> (34.0f, 141.0f, 150.0f, 13.0f), juce::Justification::centredLeft);
 
     for (int c = 0; c < 2; ++c)
         paintChannel (g, c, chanX[c]);
@@ -638,18 +624,427 @@ void Vca2bPanel::paint (juce::Graphics& g)
     if (proc.getNumActiveChannels() < 2)
     {
         g.setColour (panel.withAlpha (0.6f));
-        g.fillRect (juce::Rectangle<float> (chanX[1], 18.0f, 470.0f, b.getHeight() - 36.0f));
+        g.fillRect (juce::Rectangle<float> (chanX[1], 10.0f, 470.0f, b.getHeight() - 36.0f));
         g.setColour (dimLegend);
         g.setFont (VcaLook::font (10.0f, true));
-        g.drawText ("MONO: CHANNEL 1 ONLY", juce::Rectangle<float> (chanX[1], 140.0f, 470.0f, 16.0f), juce::Justification::centred);
+        g.drawText ("MONO: CHANNEL 1 ONLY", juce::Rectangle<float> (chanX[1], 130.0f, 470.0f, 16.0f), juce::Justification::centred);
     }
 }
 
 //==============================================================================
-Vca2bEditor::Vca2bEditor (Vca2bProcessor& p) : AudioProcessorEditor (p), panel (p)
+// Top bar
+
+namespace BarColours
 {
-    addAndMakeVisible (panel);
-    setSize (Vca2bPanel::panelWidth, Vca2bPanel::panelHeight);
+    const juce::Colour bg     { 0xff1d1f23 };
+    const juce::Colour bgLow  { 0xff131417 };
+    const juce::Colour cell   { 0xff2a2d33 };
+    const juce::Colour edge   { 0xff3b3f47 };
+    const juce::Colour text   { 0xffd7dbe2 };
+    const juce::Colour dim    { 0xff8b919c };
+    const juce::Colour accent { 0xff5d9cff };
+    const juce::Colour warm   { 0xffffb14a };
 }
 
-void Vca2bEditor::resized() { panel.setBounds (getLocalBounds()); }
+TopBar::BarLook::BarLook()
+{
+    using namespace BarColours;
+    setColour (juce::PopupMenu::backgroundColourId, bg);
+    setColour (juce::PopupMenu::textColourId, text);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, accent.withAlpha (0.35f));
+    setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
+    setColour (juce::PopupMenu::headerTextColourId, dim);
+    setColour (juce::ComboBox::textColourId, text);
+    setColour (juce::ComboBox::arrowColourId, dim);
+    setColour (juce::TextButton::textColourOffId, text);
+    setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    setColour (juce::Slider::textBoxTextColourId, text);
+}
+
+void TopBar::BarLook::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider&)
+{
+    using namespace BarColours;
+    const auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (2.0f);
+    const float rad = std::min (r.getWidth(), r.getHeight()) * 0.5f;
+    const auto c = r.getCentre();
+    juce::Path track, value;
+    track.addCentredArc (c.x, c.y, rad - 1.5f, rad - 1.5f, 0.0f, a0, a1, true);
+    value.addCentredArc (c.x, c.y, rad - 1.5f, rad - 1.5f, 0.0f, a0, a0 + pos * (a1 - a0), true);
+    g.setColour (bgLow);
+    g.strokePath (track, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setColour (accent);
+    g.strokePath (value, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    const float kr = rad - 5.0f;
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff4a4e57), c.x, c.y - kr, juce::Colour (0xff202227), c.x, c.y + kr, false));
+    g.fillEllipse (juce::Rectangle<float> (2 * kr, 2 * kr).withCentre (c));
+    const float a = a0 + pos * (a1 - a0);
+    g.setColour (text);
+    g.drawLine (juce::Line<float> (c.getPointOnCircumference (kr * 0.25f, a), c.getPointOnCircumference (kr * 0.92f, a)), 1.6f);
+}
+
+void TopBar::BarLook::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down)
+{
+    using namespace BarColours;
+    const auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+    const bool on = b.getToggleState();
+    g.setColour (on ? accent.withAlpha (0.85f) : (down ? edge : cell).brighter (over ? 0.12f : 0.0f));
+    g.fillRoundedRectangle (r, 3.0f);
+    g.setColour (on ? accent.brighter (0.3f) : edge);
+    g.drawRoundedRectangle (r, 3.0f, 1.0f);
+}
+
+void TopBar::BarLook::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
+{
+    g.setColour (b.getToggleState() ? juce::Colours::white : (b.isEnabled() ? BarColours::text : BarColours::dim));
+    g.setFont (VcaLook::font (10.5f, true));
+    g.drawText (b.getButtonText(), b.getLocalBounds(), juce::Justification::centred);
+}
+
+void TopBar::BarLook::drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox&)
+{
+    using namespace BarColours;
+    const auto r = juce::Rectangle<float> ((float) w, (float) h).reduced (0.5f);
+    g.setColour (bgLow);
+    g.fillRoundedRectangle (r, 3.0f);
+    g.setColour (edge);
+    g.drawRoundedRectangle (r, 3.0f, 1.0f);
+    juce::Path arrow;
+    const float ax = (float) w - 10.0f, ay = (float) h * 0.5f;
+    arrow.addTriangle (ax - 3.5f, ay - 2.0f, ax + 3.5f, ay - 2.0f, ax, ay + 2.5f);
+    g.setColour (dim);
+    g.fillPath (arrow);
+}
+
+juce::Font TopBar::BarLook::getComboBoxFont (juce::ComboBox&) { return VcaLook::font (11.5f); }
+juce::Font TopBar::BarLook::getPopupMenuFont() { return VcaLook::font (13.0f); }
+void TopBar::BarLook::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
+{
+    label.setBounds (4, 0, box.getWidth() - 18, box.getHeight());
+    label.setFont (getComboBoxFont (box));
+}
+
+TopBar::TopBar (Vca2bProcessor& p) : proc (p)
+{
+    setLookAndFeel (&look);
+    auto& st = proc.params;
+
+    for (auto* b : { &prevButton, &nextButton, &saveButton, &aButton, &bButton, &copyButton, &undoButton, &redoButton, &autoButton,
+                     &linkButton, &msButton, &keyButton, &matchButton, &setupButton })
+        addAndMakeVisible (b);
+    for (auto* c : { &presetBox, &hpfBox, &qualityBox, &colourBox })
+        addAndMakeVisible (c);
+
+    // presets
+    refreshPresetList();
+    presetBox.setTextWhenNothingSelected ("Presets");
+    presetBox.onChange = [this]
+    {
+        const int id = presetBox.getSelectedId();
+        if (id >= 1 && id <= proc.getNumPrograms())
+            proc.setCurrentProgram (id - 1);
+        else if (id >= 1000 && id - 1000 < userPresets.size())
+            proc.loadPreset (userPresets[id - 1000]);
+    };
+    prevButton.onClick = [this] { stepPreset (-1); };
+    nextButton.onClick = [this] { stepPreset (+1); };
+    saveButton.onClick = [this]
+    {
+        auto folder = Vca2bProcessor::presetFolder();
+        folder.createDirectory();
+        chooser = std::make_unique<juce::FileChooser> ("Save preset", folder.getChildFile ("My preset.vca2b"), "*.vca2b");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const juce::FileChooser& fc)
+        {
+            auto f = fc.getResult();
+            if (f == juce::File())
+                return;
+            f = f.withFileExtension ("vca2b");
+            if (proc.savePreset (f))
+            {
+                refreshPresetList();
+                for (int i = 0; i < userPresets.size(); ++i)
+                    if (userPresets[i] == f)
+                        presetBox.setSelectedId (1000 + i, juce::dontSendNotification);
+            }
+        });
+    };
+
+    // A/B, undo
+    aButton.setClickingTogglesState (false);
+    bButton.setClickingTogglesState (false);
+    aButton.onClick = [this] { proc.selectSlot (0); };
+    bButton.onClick = [this] { proc.selectSlot (1); };
+    copyButton.onClick = [this] { proc.copySlotToOther(); };
+    undoButton.onClick = [this] { proc.undoManager.undo(); };
+    redoButton.onClick = [this] { proc.undoManager.redo(); };
+
+    // mini knobs
+    const char* ids[] = { ParamIds::inTrim, ParamIds::thd, ParamIds::mix, ParamIds::outTrim };
+    const char* names[] = { "IN", "THD", "MIX", "OUT" };
+    for (size_t i = 0; i < knobs.size(); ++i)
+    {
+        auto& k = knobs[i];
+        k.name = names[i];
+        k.slider.setSliderStyle (juce::Slider::RotaryVerticalDrag);
+        k.slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        k.slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+        k.slider.setMouseDragSensitivity (180);
+        k.slider.onValueChange = [this] { repaint(); };
+        addAndMakeVisible (k.slider);
+        k.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (st, ids[i], k.slider);
+        k.slider.setDoubleClickReturnValue (true, (double) st.getParameter (ids[i])->convertFrom0to1 (st.getParameter (ids[i])->getDefaultValue()));
+    }
+
+    // toggles
+    auto attachToggle = [this, &st] (juce::TextButton& b, const char* id, const char* tip)
+    {
+        b.setClickingTogglesState (true);
+        b.setTooltip (tip);
+        buttonAttachments.push_back (std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (st, id, b));
+    };
+    attachToggle (autoButton, ParamIds::autoGain, "Auto makeup: learns the level for a few seconds after a change, then holds it");
+    attachToggle (linkButton, ParamIds::link, "Stereo link: both channels compress together (off = dual mono)");
+    attachToggle (msButton, ParamIds::stereo, "Mid/side: channel 1 compresses the mid, channel 2 the side");
+    attachToggle (keyButton, ParamIds::scKey, "External key: the side chain listens to the host's side chain input");
+    attachToggle (matchButton, ParamIds::match, "Match: the bypassed signal is level matched to the processed one");
+
+    auto attachBox = [this, &st] (juce::ComboBox& box, const char* id)
+    {
+        if (auto* c = dynamic_cast<juce::AudioParameterChoice*> (st.getParameter (id)))
+            box.addItemList (c->choices, 1);
+        boxAttachments.push_back (std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (st, id, box));
+    };
+    attachBox (hpfBox, ParamIds::scHpf);
+    attachBox (qualityBox, ParamIds::quality);
+    attachBox (colourBox, ParamIds::colour);
+    hpfBox.setTooltip ("Side chain high-pass: stops the low end driving the compressor");
+    qualityBox.setTooltip ("Oversampling. Auto runs 2x while you play and 4x when Logic bounces offline");
+    colourBox.setTooltip ("Tube colour: the modelled tube stages, your NAM capture, or clean");
+
+    setupButton.onClick = [this] { showSetupMenu(); };
+    startTimerHz (30);
+}
+
+TopBar::~TopBar() { setLookAndFeel (nullptr); }
+
+void TopBar::refreshPresetList()
+{
+    presetBox.clear (juce::dontSendNotification);
+    presetBox.addSectionHeading ("Factory");
+    for (int i = 0; i < proc.getNumPrograms(); ++i)
+        presetBox.addItem (proc.getProgramName (i), i + 1);
+    userPresets = Vca2bProcessor::presetFolder().findChildFiles (juce::File::findFiles, false, "*.vca2b");
+    userPresets.sort();
+    if (! userPresets.isEmpty())
+    {
+        presetBox.addSectionHeading ("Yours");
+        for (int i = 0; i < userPresets.size(); ++i)
+            presetBox.addItem (userPresets[i].getFileNameWithoutExtension(), 1000 + i);
+    }
+}
+
+void TopBar::stepPreset (int delta)
+{
+    juce::Array<int> ids;
+    for (int i = 0; i < presetBox.getNumItems(); ++i)
+        ids.add (presetBox.getItemId (i));
+    if (ids.isEmpty())
+        return;
+    const int at = ids.indexOf (presetBox.getSelectedId());
+    const int next = at < 0 ? 0 : (at + delta + ids.size()) % ids.size();
+    presetBox.setSelectedId (ids[next], juce::sendNotification);
+}
+
+void TopBar::showSetupMenu()
+{
+    auto& st = proc.params;
+    juce::PopupMenu m, cal;
+    const float calNow = st.getRawParameterValue (ParamIds::cal)->load();
+    for (int v = -24; v <= -6; v += 2)
+        cal.addItem ("0 dBu = " + juce::String (v) + " dBFS", true, std::abs (calNow - (float) v) < 0.5f, [this, v]
+        {
+            if (auto* p = proc.params.getParameter (ParamIds::cal))
+                p->setValueNotifyingHost (p->convertTo0to1 ((float) v));
+        });
+    m.addSectionHeader ("Level");
+    m.addSubMenu ("Calibration: 0 dBu = " + juce::String ((int) calNow) + " dBFS", cal);
+    m.addSectionHeader ("Measured profile: " + proc.getProfileName());
+    m.addItem ("Load profile...", [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Load a measured profile", juce::File(), "*.json");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            juce::String err;
+            if (f.existsAsFile() && ! proc.loadProfile (f.loadFileAsString(), err))
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Profile", err);
+        });
+    });
+    m.addItem ("Back to manual defaults", [this] { juce::String err; proc.loadProfile ({}, err); });
+    for (int c = 0; c < 2; ++c)
+    {
+        const auto name = proc.getNamName (c);
+        m.addSectionHeader ("NAM capture, channel " + juce::String (c + 1) + ": "
+                            + (name.isNotEmpty() ? name : juce::String (c == 1 ? "same as channel 1" : "none")));
+        m.addItem ("Load channel " + juce::String (c + 1) + " NAM capture...", c == 0 || proc.getNamName (0).isNotEmpty(), false, [this, c]
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Load a NAM capture of channel " + juce::String (c + 1), juce::File(), "*.nam");
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, c] (const juce::FileChooser& fc)
+            {
+                const auto f = fc.getResult();
+                juce::String err;
+                if (f.existsAsFile() && ! proc.loadNamFile (f, err, c))
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "NAM capture", err);
+            });
+        });
+        m.addItem ("Clear channel " + juce::String (c + 1) + " capture", name.isNotEmpty(), false, [this, c] { proc.clearNam (c); });
+    }
+    m.addSeparator();
+    const bool follow = st.getRawParameterValue (ParamIds::follow)->load() > 0.5f;
+    m.addItem ("Channel 2 follows channel 1", true, follow, [this, follow]
+    {
+        if (auto* p = proc.params.getParameter (ParamIds::follow))
+            p->setValueNotifyingHost (follow ? 0.0f : 1.0f);
+    });
+    m.addItem ("Open preset folder", [] { Vca2bProcessor::presetFolder().createDirectory(); Vca2bProcessor::presetFolder().startAsProcess(); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&setupButton));
+}
+
+void TopBar::timerCallback()
+{
+    aButton.setToggleState (proc.getSlot() == 0, juce::dontSendNotification);
+    bButton.setToggleState (proc.getSlot() == 1, juce::dontSendNotification);
+    copyButton.setButtonText (proc.getSlot() == 0 ? "A>B" : "B>A");
+    undoButton.setEnabled (proc.undoManager.canUndo());
+    redoButton.setEnabled (proc.undoManager.canRedo());
+    keyButton.setAlpha (proc.hasKeyInput() ? 1.0f : 0.55f);
+    for (int c = 0; c < 2; ++c)
+    {
+        auto decay = [] (float& m, float v) { m = std::max (v, m * 0.86f); };
+        decay (meters[(size_t) c], proc.takeInputPeak (c));
+        decay (meters[(size_t) c + 2], proc.takeOutputPeak (c));
+    }
+    repaint (knobs[0].slider.getBounds().getUnion (knobs[3].slider.getBounds()).expanded (60, 6));
+    repaint (autoButton.getBounds().expanded (2, 8));
+}
+
+void TopBar::paint (juce::Graphics& g)
+{
+    using namespace BarColours;
+    const auto b = getLocalBounds().toFloat();
+    g.setGradientFill (juce::ColourGradient (bg.brighter (0.06f), 0.0f, 0.0f, bgLow, 0.0f, b.getHeight(), false));
+    g.fillRect (b);
+    g.setColour (juce::Colours::black);
+    g.fillRect (b.withTop (b.getBottom() - 1.0f));
+    g.setColour (juce::Colours::white.withAlpha (0.05f));
+    g.fillRect (0.0f, 0.0f, b.getWidth(), 1.0f);
+
+    // separators between groups
+    g.setColour (edge.withAlpha (0.7f));
+    for (float x : { 253.0f, 353.0f, 434.0f, 725.0f, 901.0f, 1071.0f })
+        g.fillRect (x, 9.0f, 1.0f, b.getHeight() - 18.0f);
+
+    // mini knob names and values
+    for (size_t i = 0; i < knobs.size(); ++i)
+    {
+        const auto& k = knobs[i];
+        const auto r = k.slider.getBounds().toFloat();
+        const auto t = juce::Rectangle<float> (r.getRight() + 2.0f, r.getY() + 2.0f, 28.0f, r.getHeight() - 4.0f);
+        g.setColour (dim);
+        g.setFont (VcaLook::font (9.5f, true));
+        g.drawText (k.name, t.withHeight (t.getHeight() * 0.5f), juce::Justification::bottomLeft);
+        g.setColour (text);
+        g.setFont (VcaLook::font (11.0f));
+        const float v = (float) k.slider.getValue();
+        const auto value = i == 1 || i == 2 ? juce::String ((int) std::lround (v)) + "%"
+                                            : (v > 0.05f ? "+" : "") + juce::String (v, 1);
+        g.drawText (value, t.withTrimmedTop (t.getHeight() * 0.5f), juce::Justification::topLeft);
+    }
+
+    // IN and OUT meters under their knobs
+    auto meter = [&g] (juce::Rectangle<float> r, float l, float rr)
+    {
+        for (int c = 0; c < 2; ++c)
+        {
+            const auto row = juce::Rectangle<float> (r.getX(), r.getY() + (float) c * 3.0f, r.getWidth(), 2.0f);
+            g.setColour (bgLow);
+            g.fillRect (row);
+            const float db = juce::Decibels::gainToDecibels (c == 0 ? l : rr, -60.0f);
+            const float f = juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
+            g.setColour (db > -0.5f ? juce::Colour (0xffff4a3a) : db > -12.0f ? warm : accent);
+            g.fillRect (row.withWidth (row.getWidth() * f));
+        }
+    };
+    {
+        const auto r0 = knobs[0].slider.getBounds().toFloat();
+        meter ({ r0.getX(), b.getBottom() - 7.0f, 66.0f, 5.0f }, meters[0], meters[1]);
+        const auto r3 = knobs[3].slider.getBounds().toFloat();
+        meter ({ r3.getX(), b.getBottom() - 7.0f, 66.0f, 5.0f }, meters[2], meters[3]);
+    }
+
+    // auto makeup readout
+    if (autoButton.getToggleState())
+    {
+        g.setColour (text);
+        g.setFont (VcaLook::font (9.5f));
+        const float a = proc.getAutoGainDb();
+        g.drawText ((a >= 0.05f ? "+" : "") + juce::String (a, 1) + " dB", autoButton.getBounds().toFloat().translated (0.0f, 17.0f).withHeight (10.0f),
+                    juce::Justification::centred);
+    }
+
+    // small labels above the combo boxes
+    g.setColour (dim);
+    g.setFont (VcaLook::font (8.5f, true));
+    for (auto* c : { &hpfBox, &qualityBox, &colourBox })
+    {
+        const auto r = c->getBounds().toFloat();
+        const juce::String name = c == &hpfBox ? "SC HPF" : c == &qualityBox ? "QUALITY" : "COLOUR";
+        g.drawText (name, juce::Rectangle<float> (r.getX() + 2.0f, 2.0f, r.getWidth(), 10.0f), juce::Justification::centredLeft);
+    }
+}
+
+void TopBar::resized()
+{
+    auto at = [] (juce::Component& c, int x, int w, int yy = 11, int hh = 24) { c.setBounds (x, yy, w, hh); };
+    at (prevButton, 10, 20);
+    at (presetBox, 32, 150);
+    at (nextButton, 184, 20);
+    at (saveButton, 208, 40);
+    at (aButton, 258, 26);
+    at (bButton, 286, 26);
+    at (copyButton, 314, 34);
+    at (undoButton, 358, 34);
+    at (redoButton, 394, 34);
+    for (size_t i = 0; i < knobs.size(); ++i)
+        knobs[i].slider.setBounds (440 + (int) i * 58, 5, 28, 28);
+    at (autoButton, 674, 46, 7, 18);
+    at (linkButton, 730, 42);
+    at (msButton, 774, 42);
+    at (hpfBox, 822, 76, 14, 22);
+    at (keyButton, 906, 40);
+    at (matchButton, 948, 48);
+    at (qualityBox, 1004, 64, 14, 22);
+    at (colourBox, 1076, 74, 14, 22);
+    at (setupButton, 1158, 34);
+}
+
+//==============================================================================
+Vca2bEditor::Vca2bEditor (Vca2bProcessor& p) : AudioProcessorEditor (p), bar (p), panel (p)
+{
+    addAndMakeVisible (bar);
+    addAndMakeVisible (panel);
+    addMouseListener (this, true);   // every click starts a new undo step
+    setSize (Vca2bPanel::panelWidth, Vca2bPanel::panelHeight + TopBar::height);
+}
+
+void Vca2bEditor::resized()
+{
+    auto r = getLocalBounds();
+    bar.setBounds (r.removeFromTop (TopBar::height));
+    panel.setBounds (r);
+}
+
+void Vca2bEditor::mouseDown (const juce::MouseEvent&)
+{
+    if (auto* p = dynamic_cast<Vca2bProcessor*> (&processor))
+        p->undoManager.beginNewTransaction();
+}

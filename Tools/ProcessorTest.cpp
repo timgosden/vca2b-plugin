@@ -98,6 +98,7 @@ int main (int argc, char** argv)
             const auto set = chans == 2 ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono();
             juce::AudioProcessor::BusesLayout layout;
             layout.inputBuses.add (set);
+            layout.inputBuses.add (juce::AudioChannelSet::disabled());   // side chain, as a host without one
             layout.outputBuses.add (set);
             CHECK (p.setBusesLayout (layout), (tag + ": layout accepted").toRawUTF8());
             const int block = 512;
@@ -129,23 +130,48 @@ int main (int argc, char** argv)
             }
             CHECK (allFinite, (tag + ": all six presets finite").toRawUTF8());
 
-            // bypass both channels: output equals input delayed by the reported latency
-            setParam (p, "c1_bypass", 1.0f);
-            setParam (p, "c2_bypass", 1.0f);
+            // power off (the bypass): output equals input delayed by the reported latency
+            const int lat = p.getLatencySamples();
+            setParam (p, ParamIds::power, 0.0f);
             run (p, in, block, rng);   // let the crossfade finish
             out = run (p, in, block, rng);
-            const int lat = p.getLatencySamples();
             const float diff = delayedDiff (in, out, lat, lat + 10);
-            CHECK (diff < 1.0e-5f, (tag + ": bypass is the input delayed by latency " + juce::String (lat) + " (diff " + juce::String (diff) + ")").toRawUTF8());
+            CHECK (diff < 1.0e-5f, (tag + ": power off is the input delayed by latency " + juce::String (lat) + " (diff " + juce::String (diff) + ")").toRawUTF8());
+            setParam (p, ParamIds::power, 1.0f);
 
-            // power off behaves the same
-            setParam (p, "c1_bypass", 0.0f);
-            setParam (p, "c2_bypass", 0.0f);
-            setParam (p, ParamIds::power, 0.0f);
+            // mix at 0 is the dry signal, latency matched, even with heavy settings
+            setParam (p, ParamIds::mix, 0.0f);
             run (p, in, block, rng);
             out = run (p, in, block, rng);
-            CHECK (delayedDiff (in, out, lat, lat + 10) < 1.0e-5f, (tag + ": power off is a clean, latency matched pass-through").toRawUTF8());
-            setParam (p, ParamIds::power, 1.0f);
+            CHECK (delayedDiff (in, out, lat, lat + 10) < 1.0e-5f, (tag + ": mix 0 is the dry signal").toRawUTF8());
+            setParam (p, ParamIds::mix, 100.0f);
+
+            // 4x quality keeps the same latency and stays finite
+            setParam (p, ParamIds::quality, 1.0f);
+            out = run (p, in, block, rng);
+            CHECK (finite (out) && p.getLatencySamples() == lat, (tag + ": 4x quality, same latency").toRawUTF8());
+            setParam (p, ParamIds::quality, 0.0f);
+            out = run (p, in, block, rng);
+            CHECK (finite (out), (tag + ": back to 2x").toRawUTF8());
+
+            // auto makeup learns, then holds: output loudness ends up near the input's
+            for (int c = 0; c < 2; ++c)
+            {
+                setParam (p, ParamIds::ch (c, "threshold"), 7.0f);
+                setParam (p, ParamIds::ch (c, "ratio"), 5.0f);
+                setParam (p, ParamIds::ch (c, "limiter"), 0.0f);
+                setParam (p, ParamIds::ch (c, "output"), 0.0f);
+                setParam (p, ParamIds::ch (c, "mode"), 0.0f);
+            }
+            setParam (p, ParamIds::autoGain, 1.0f);
+            run (p, in, block, rng);
+            run (p, in, block, rng);
+            const float held = p.getAutoGainDb();
+            out = run (p, in, block, rng);
+            const float lvl = juce::Decibels::gainToDecibels (out.getRMSLevel (0, 0, out.getNumSamples()) / in.getRMSLevel (0, 0, in.getNumSamples()));
+            CHECK (held > 1.0f && std::abs (p.getAutoGainDb() - held) < 0.01f && std::abs (lvl) < 1.5f,
+                   (tag + ": auto makeup holds at " + juce::String (held, 1) + " dB (output vs input " + juce::String (lvl, 1) + " dB)").toRawUTF8());
+            setParam (p, ParamIds::autoGain, 0.0f);
 
             // compressor and limiter off, unity output: close to unity gain at low level
             for (int c = 0; c < 2; ++c)
@@ -163,6 +189,17 @@ int main (int argc, char** argv)
             const float g = out.getRMSLevel (0, quiet.getNumSamples() / 2, quiet.getNumSamples() / 2)
                           / quiet.getRMSLevel (0, quiet.getNumSamples() / 2, quiet.getNumSamples() / 2);
             CHECK (std::abs (juce::Decibels::gainToDecibels (g)) < 0.2f, (tag + ": unity gain with compression off (" + juce::String (juce::Decibels::gainToDecibels (g), 3) + " dB)").toRawUTF8());
+
+            // M/S with the compressor off is still close to unity
+            if (chans == 2)
+            {
+                setParam (p, ParamIds::stereo, 1.0f);
+                out = run (p, quiet, block, rng);
+                const float gm = out.getRMSLevel (1, quiet.getNumSamples() / 2, quiet.getNumSamples() / 2)
+                               / quiet.getRMSLevel (1, quiet.getNumSamples() / 2, quiet.getNumSamples() / 2);
+                CHECK (std::abs (juce::Decibels::gainToDecibels (gm)) < 0.2f, (tag + ": M/S unity with compression off").toRawUTF8());
+                setParam (p, ParamIds::stereo, 0.0f);
+            }
 
             // silence in, silence out (no DC, no denormal noise)
             juce::AudioBuffer<float> silent (chans, (int) sr);

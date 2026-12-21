@@ -244,10 +244,19 @@
       "channel": 2,
       "sweep": "channel2",
       "set": "full"
+    },
+    {
+      "id": "32",
+      "what": "NAM capture of channel 2 (cables still on channel 2). Compressor and limiter OFF, output 0. Gives each side its own colour for a natural stereo spread. Saves nam-input.wav and nam-output-ch2.wav.",
+      "nam": true,
+      "channel": 2,
+      "threshold": 0,
+      "limiter": 0,
+      "set": "full"
     }
   ],
   "sets": {
     "quick": "Quick: 19 passes, about 25 minutes. Enough to fit the model.",
-    "full": "Full: 32 passes, about 40 minutes. Adds the in-between knob positions, an output check and channel 2."
+    "full": "Full: 33 passes, about 45 minutes. Adds the in-between knob positions, an output check, and channel 2 including its own NAM capture."
   }
 }

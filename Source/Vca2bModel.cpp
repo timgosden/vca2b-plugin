@@ -151,11 +151,6 @@ std::shared_ptr<const Stages> Stages::build (const Profile& p)
     return s;
 }
 
-Engine::Engine()
-{
-    setProfile (profile);
-}
-
 void Engine::setProfile (const Profile& p, std::shared_ptr<const Stages> built)
 {
     if (built == nullptr || ! built->matches (p))
@@ -278,10 +273,16 @@ void Engine::updateCoefficients()
         c.outLp.setLowPass (profile.lowPassHz, sr);
         c.xfmrBand.setLowPass (profile.transformerCornerHz, sr);
         c.dcBlock.setLowPass (8.0, sr);
+        c.scHpOn = s.sidechainHpfHz > 1.0f;
+        if (c.scHpOn)
+        {
+            c.scHp1.setLowPass (s.sidechainHpfHz, sr);
+            c.scHp2.setLowPass (s.sidechainHpfHz, sr);
+        }
     }
 }
 
-void Engine::process (float* const* data, int numChannels, int numSamples)
+void Engine::process (float* const* data, int numChannels, int numSamples, const float* const* key)
 {
     if (dirty)
         updateCoefficients();
@@ -290,6 +291,8 @@ void Engine::process (float* const* data, int numChannels, int numSamples)
     const float toVolts = std::pow (10.0f, dbuAt0 / 20.0f);
     const float fromVolts = 1.0f / toVolts;
     const float clip = std::pow (10.0f, profile.outputClipDbu / 20.0f);
+    // Tube stages need their tables (setProfile); a THD setting near zero is the ideal circuit.
+    const bool tubes = tubeColour && stages != nullptr && colourAmount > 0.02f;
     std::array<float, maxChannels> blockGr {};
     std::array<bool, maxChannels> blockLim {};
 
@@ -301,9 +304,16 @@ void Engine::process (float* const* data, int numChannels, int numSamples)
         {
             auto& c = ch[(size_t) i];
             // Precision full-wave rectifier (no smoothing), threshold and ratio stages.
-            const float r = std::abs (c.lastCell);
-            const float targetC = std::max (0.0f, c.gain * (r * c.invThreshold - 1.0f));
-            const float targetL = std::max (0.0f, c.limGain * (r * c.limInvThreshold - 1.0f));
+            float d = key != nullptr && key[i] != nullptr ? key[i][n] * toVolts : c.lastCell;
+            if (c.scHpOn)
+                d = c.scHp2.hp (c.scHp1.hp (d));
+            const float r = std::abs (d);
+            // The op-amps run from +/-15 V, so the threshold/ratio stages saturate at about 13 V
+            // (26 LED steps). Far above threshold that rail, not the ideal law, sets how hard the
+            // attack network is driven, which keeps big transients from overshooting.
+            constexpr float rail = 26.0f;
+            const float targetC = std::clamp (c.gain * (r * c.invThreshold - 1.0f), 0.0f, rail);
+            const float targetL = std::clamp (c.limGain * (r * c.limInvThreshold - 1.0f), 0.0f, rail);
 
             // A step of the loop: how hard the target pushes back per step of control voltage.
             // Limit each update so the discrete feedback loop can never overshoot or ring.
@@ -352,19 +362,19 @@ void Engine::process (float* const* data, int numChannels, int numSamples)
             if (tubeColour && profile.transformerSat > 0.0f)
             {
                 const float b = c.xfmrBand.lp (u);
-                u -= profile.transformerSat * b * b * b;
+                u -= profile.transformerSat * colourAmount * b * b * b;
             }
 
             // Gain cell: the ECC81 pair biased down its curves (tube colour), or an ideal VCA.
-            float v = tubeColour ? stages->cell.process (u, stages->cell.biasFor (c.appliedGr))
-                                 : u * std::pow (10.0f, -c.appliedGr / 20.0f);
+            float v = tubes ? stages->cell.process (u, stages->cell.biasFor (c.appliedGr), colourAmount)
+                            : u * std::pow (10.0f, -c.appliedGr / 20.0f);
             v = c.dcBlock.hp (v);   // output transformer: blocks DC and most of the bias "thump"
 
             // The side chain taps the top of the output GAIN pot (TE151-42/44), so it hears the gain
             // cell before the makeup: the output knob is outside the loop.
             c.lastCell = v;
             float y = v * c.makeup;
-            y = tubeColour ? stages->output.process (y) : clip * std::tanh (y / clip);
+            y = tubes ? stages->output.process (y, colourAmount) : clip * std::tanh (y / clip);
             y = c.outHp.hp (c.outLp.lp (y));
 
             const float target = s.bypass ? 1.0f : 0.0f;

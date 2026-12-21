@@ -59,12 +59,13 @@ public:
     float biasFor (float grDb) const { return biasTable (grDb); }
 
     // One sample: input in dBu volts, bias from biasFor(). Unity small-signal gain at rest.
-    float process (float x, float bias) const
+    // 'amount' scales the grid drive (THD control): 1 = as measured, 2 = twice the swing.
+    float process (float x, float bias, float amount = 1.0f) const
     {
-        const float s = drive * x;
+        const float s = drive * amount * x;
         const float a = plate (bias + s);
         const float b = plate (bias - s) * (1.0f + imbalance);
-        return (a - b - restDc) * norm;
+        return (a - b - restDc) * norm / amount;
     }
 
     static constexpr float maxGr = 40.0f;
@@ -82,8 +83,8 @@ public:
     // imbalance: mismatch of the two ECC82 halves.
     void build (float clipDbu, float imbalance);
 
-    // Input and output in dBu volts, unity small-signal gain.
-    float process (float x) const { return transfer (x); }
+    // Input and output in dBu volts, unity small-signal gain. 'amount' as for the gain cell.
+    float process (float x, float amount = 1.0f) const { return transfer (x * amount) / amount; }
 
 private:
     Table transfer;

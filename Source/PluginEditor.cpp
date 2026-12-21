@@ -449,7 +449,7 @@ void Vca2bPanel::timerCallback()
         for (auto* name : { "output", "ratio", "threshold", "attack", "release", "preset", "mode", "limiter", "lim_on" })
             if (auto* src = proc.params.getParameter (ParamIds::ch (0, name)))
                 if (auto* dst = proc.params.getParameter (ParamIds::ch (1, name)))
-                    if (std::abs (src->getValue() - dst->getValue()) > 1.0e-6f)
+                    if (std::abs (src->getValue() - dst->getValue()) > 1.0e-4f)
                     {
                         dst->beginChangeGesture();
                         dst->setValueNotifyingHost (src->getValue());

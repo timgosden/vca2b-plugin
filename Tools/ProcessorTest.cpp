@@ -60,9 +60,53 @@ static float delayedDiff (const juce::AudioBuffer<float>& in, const juce::AudioB
     return m;
 }
 
+// "--render in.f32 out.f32 rate channels id=value ...": run raw float32 interleaved audio through the whole
+// plugin (not just the engine) with parameters by id, for chasing things heard in the DAW.
+static int renderThroughPlugin (int argc, char** argv)
+{
+    juce::MemoryBlock mb;
+    if (! juce::File (argv[2]).loadFileAsData (mb)) { std::cerr << "cannot read input\n"; return 1; }
+    const double sr = juce::String (argv[4]).getDoubleValue();
+    const int chans = juce::String (argv[5]).getIntValue();
+    const int n = (int) (mb.getSize() / sizeof (float)) / chans;
+    const auto* data = static_cast<const float*> (mb.getData());
+    juce::AudioBuffer<float> in (chans, n);
+    for (int i = 0; i < n; ++i)
+        for (int c = 0; c < chans; ++c)
+            in.setSample (c, i, data[i * chans + c]);
+    Vca2bProcessor p;
+    const auto set = chans == 2 ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono();
+    juce::AudioProcessor::BusesLayout layout;
+    layout.inputBuses.add (set);
+    layout.inputBuses.add (juce::AudioChannelSet::disabled());
+    layout.outputBuses.add (set);
+    p.setBusesLayout (layout);
+    p.setRateAndBufferSizeDetails (sr, 512);
+    p.prepareToPlay (sr, 512);
+    for (int i = 6; i < argc; ++i)
+    {
+        const auto kv = juce::StringArray::fromTokens (argv[i], "=", "");
+        if (auto* prm = p.params.getParameter (kv[0]))
+            prm->setValueNotifyingHost (prm->convertTo0to1 (kv[1].getFloatValue()));
+        else
+            std::cerr << "no parameter " << kv[0] << "\n";
+    }
+    juce::Random rng (1);
+    const auto out = run (p, in, 512, rng);
+    std::vector<float> flat ((size_t) (n * chans));
+    for (int i = 0; i < n; ++i)
+        for (int c = 0; c < chans; ++c)
+            flat[(size_t) (i * chans + c)] = out.getSample (c, i);
+    juce::File (argv[3]).replaceWithData (flat.data(), flat.size() * sizeof (float));
+    std::cout << "GR " << p.getGainReduction (0) << " dB, latency " << p.getLatencySamples() << "\n";
+    return 0;
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    if (argc > 5 && juce::String (argv[1]) == "--render")
+        return renderThroughPlugin (argc, argv);
     juce::Random rng (3);
     const juce::File nam = argc > 1 ? juce::File (argv[1]) : juce::File();
 
@@ -237,6 +281,22 @@ int main (int argc, char** argv)
                 setParam (p, "c1_lim_on", 1.0f);
                 out = run (p, same, block, rng);
                 CHECK (out.getRMSLevel (0, h, h) < offLvl * 0.7f, (tag + ": limiter switch on limits").toRawUTF8());
+                // the limiter watches the output: turning the output knob up must not lift the limited level much
+                const float limLvl = out.getMagnitude (0, h, h);
+                setParam (p, "c1_output", 10.0f);
+                out = run (p, same, block, rng);
+                const float upDb = juce::Decibels::gainToDecibels (out.getMagnitude (0, h, h) / limLvl);
+                CHECK (upDb < 2.0f, (tag + ": limiter holds the output level (rose " + juce::String (upDb, 1) + " dB with +10 output)").toRawUTF8());
+                // and auto makeup cannot push past it either
+                setParam (p, "c1_output", 0.0f);
+                setParam (p, ParamIds::autoGain, 1.0f);
+                out = run (p, same, block, rng);
+                out = run (p, same, block, rng);
+                out = run (p, same, block, rng);
+                out = run (p, same, block, rng);
+                const float autoDb = juce::Decibels::gainToDecibels (out.getMagnitude (0, h, h) / limLvl);
+                CHECK (autoDb < 3.0f, (tag + ": limiter holds with auto makeup (rose " + juce::String (autoDb, 1) + " dB)").toRawUTF8());
+                setParam (p, ParamIds::autoGain, 0.0f);
                 setParam (p, "c1_lim_on", 0.0f);
                 setParam (p, "c1_limiter", 0.0f);
                 setParam (p, ParamIds::link, 1.0f);

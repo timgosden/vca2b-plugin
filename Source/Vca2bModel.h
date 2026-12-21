@@ -167,6 +167,9 @@ public:
     void setTubeColour (bool on) { tubeColour = on; }
     // THD control (extra): scales the tube stages' drive, 0..2. Gain stays the same.
     void setColourAmount (float a) { colourAmount = std::clamp (a, 0.0f, 2.0f); }
+    // Gain applied after the unit (auto makeup). The limiter's threshold is "related to the output level"
+    // (manual), so its detector sees the signal after the output knob and after this gain.
+    void setLimiterPostGain (float g) { limPostGain = std::clamp (g, 0.0625f, 16.0f); }
 
     // In-place, numChannels 1 or 2.
     // 'key', if given, replaces each channel's detector input (external side chain, same scaling as data).
@@ -221,6 +224,7 @@ private:
     float bypassStep = 0.001f;
     bool tubeColour = true;
     float colourAmount = 1.0f;
+    float limPostGain = 1.0f;
     bool dirty = true;
 };
 

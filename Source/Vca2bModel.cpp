@@ -313,20 +313,22 @@ void Engine::process (float* const* data, int numChannels, int numSamples, const
             // attack network is driven, which keeps big transients from overshooting.
             constexpr float rail = 26.0f;
             const float targetC = std::clamp (c.gain * (r * c.invThreshold - 1.0f), 0.0f, rail);
-            const float targetL = std::clamp (c.limGain * (r * c.limInvThreshold - 1.0f), 0.0f, rail);
+            // The limiter watches the output: after the output knob (and any auto makeup after the unit).
+            const float rL = r * c.makeup * limPostGain;
+            const float targetL = std::clamp (c.limGain * (rL * c.limInvThreshold - 1.0f), 0.0f, rail);
 
             // A step of the loop: how hard the target pushes back per step of control voltage.
             // Limit each update so the discrete feedback loop can never overshoot or ring.
-            auto safe = [this, r] (float coef, float v, float g, float inv)
+            auto safe = [this] (float coef, float v, float g, float inv, float level)
             {
-                const float loop = curveSlope (v) * g * r * inv * 0.11512925f;
+                const float loop = curveSlope (v) * g * level * inv * 0.11512925f;
                 return std::min (coef, 0.9f / (1.0f + loop));
             };
 
             // RC ballistics on the control voltage. Stage 0 follows the programme; later stages
             // charge from the stage before and release more slowly (programme-dependent release).
             auto& e = c.env;
-            e[0] += (targetC > e[0] ? safe (c.attack, e[0], c.gain, c.invThreshold) : c.release[0]) * (targetC - e[0]);
+            e[0] += (targetC > e[0] ? safe (c.attack, e[0], c.gain, c.invThreshold, r) : c.release[0]) * (targetC - e[0]);
             float vC = e[0];
             for (int k = 1; k < c.stages; ++k)
             {
@@ -334,7 +336,7 @@ void Engine::process (float* const* data, int numChannels, int numSamples, const
                 e[ku] += (e[ku - 1] > e[ku] ? c.charge[ku] * (e[ku - 1] - e[ku]) : -c.release[ku] * e[ku]);
                 vC = std::max (vC, e[ku]);
             }
-            c.limEnv += (targetL > c.limEnv ? safe (c.limAttack, c.limEnv, c.limGain, c.limInvThreshold) : c.limRelease)
+            c.limEnv += (targetL > c.limEnv ? safe (c.limAttack, c.limEnv, c.limGain, c.limInvThreshold, rL) : c.limRelease)
                         * (targetL - c.limEnv);
 
             // D8 / D14: the larger control voltage wins.

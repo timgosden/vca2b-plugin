@@ -208,6 +208,7 @@ void Vca2bProcessor::pushSettings()
     }
     for (auto& e : engines)
     {
+        e.setLimiterPostGain (get (ParamIds::autoGain) > 0.5f ? autoGainNow : 1.0f);
         e.setDbuAtZeroDbfs (-get (ParamIds::cal));
         e.setColourAmount (get (ParamIds::thd) / 100.0f);
     }
@@ -467,6 +468,8 @@ void Vca2bProcessor::processChunk (float* const* chans, const float* const* key,
                 chans[c][i] *= a0 + (a1 - a0) * (float) (i + 1) / (float) n;
         autoGainNow = a1;
         autoGainDb = juce::Decibels::gainToDecibels (a1);
+        for (auto& e : engines)
+            e.setLimiterPostGain (a1);   // the limiter watches the level after the makeup
     }
 
     // Output trim, mix with the (latency matched) dry input, then the true bypass. With MATCH on,

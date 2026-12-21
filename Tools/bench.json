@@ -66,7 +66,6 @@
   -6,
   0
  ],
- "offline_differs": true,
  "zipper": [
   "out_trim=-12:12",
   "c1_threshold=0:10",
@@ -135,5 +134,11 @@
    "in_trim": 12
   },
   "label": "0 dBFS sine with +9 dB input trim, about +27 dBu"
+ },
+ "offline_same_as": {
+  "name": "4x",
+  "set": {
+   "quality": 1
+  }
  }
 }

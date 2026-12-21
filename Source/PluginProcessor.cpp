@@ -194,19 +194,31 @@ void Vca2bProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     maxBlock = std::max (1, samplesPerBlock);
     for (int k = 0; k < 2; ++k)
     {
-        // integer latency so the 2x path can be padded to the 4x path exactly
+        // Linear-phase (FIR) oversampling: the same delay at every frequency, so phase and
+        // transients line up at every sample rate and the latency is exact. The engine's own
+        // delay (in oversampled samples) is topped up so the total is a whole number of host samples.
+        const int factor = k == 0 ? 2 : 4;
         oversampling[(size_t) k] = std::make_unique<juce::dsp::Oversampling<float>> (2, (size_t) k + 1,
-            juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
+            juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, false);
         oversampling[(size_t) k]->initProcessing ((size_t) maxBlock);
         keyOversampling[(size_t) k] = std::make_unique<juce::dsp::Oversampling<float>> (2, (size_t) k + 1,
-            juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
+            juce::dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, false);
         keyOversampling[(size_t) k]->initProcessing ((size_t) maxBlock);
-        engines[(size_t) k].prepare (sampleRate * (k == 0 ? 2.0 : 4.0));
+        engines[(size_t) k].prepare (sampleRate * factor);
+
+        const int fast = (int) std::lround (oversampling[(size_t) k]->getLatencyInSamples() * factor) + vca2b::Engine::ownDelay;
+        const int extra = (factor - fast % factor) % factor;
+        engines[(size_t) k].setExtraDelay (extra);
+        engines[(size_t) k].reset();
+        pathLatency[(size_t) k] = (fast + extra) / factor;
     }
-    padSamples = std::max (0, (int) std::lround (oversampling[1]->getLatencyInSamples() - oversampling[0]->getLatencyInSamples()));
+    // The shorter path is padded to the longer one, so switching quality never moves timing.
+    const int longest = std::max (pathLatency[0], pathLatency[1]);
+    pad[0] = longest - pathLatency[0];
+    pad[1] = longest - pathLatency[1];
     wetPad.prepare ({ sampleRate, (juce::uint32) maxBlock, 2 });
-    wetPad.setMaximumDelayInSamples (std::max (1, padSamples + 1));
-    wetPad.setDelay ((float) padSamples);
+    wetPad.setMaximumDelayInSamples (std::max (1, std::max (pad[0], pad[1]) + 1));
+    wetPad.setDelay ((float) pad[0]);
     wetPad.reset();
     activeOs = -1;
     for (auto& n : nam)
@@ -236,8 +248,7 @@ void Vca2bProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 void Vca2bProcessor::updateLatency()
 {
     const bool namOn = (int) *params.getRawParameterValue (ParamIds::colour) == 1 && nam[0].isLoaded();
-    const float os = oversampling[1] != nullptr ? oversampling[1]->getLatencyInSamples() : 0.0f;
-    const int latency = (int) std::lround (os) + (namOn ? nam[0].getLatencySamples() : 0);
+    const int latency = std::max (pathLatency[0], pathLatency[1]) + (namOn ? nam[0].getLatencySamples() : 0);
     dryDelay.setDelay ((float) latency);
     setLatencySamples (latency);
 }
@@ -283,6 +294,8 @@ void Vca2bProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
         engines[(size_t) f.os].reset();
         oversampling[(size_t) f.os]->reset();
         keyOversampling[(size_t) f.os]->reset();
+        wetPad.setDelay ((float) pad[(size_t) f.os]);
+        wetPad.reset();
         activeOs = f.os;
     }
 
@@ -385,8 +398,8 @@ void Vca2bProcessor::processChunk (float* const* chans, const float* const* key,
         }
     }
 
-    // The 2x path is padded to the 4x path's latency (the reported one).
-    if (f.os == 0 && padSamples > 0)
+    // The shorter path is padded to the longer one's latency (the reported one).
+    if (pad[(size_t) f.os] > 0)
         for (int c = 0; c < numCh; ++c)
             for (int i = 0; i < n; ++i)
             {

@@ -270,7 +270,7 @@ void Engine::updateCoefficients()
 
         c.inHp.setLowPass (profile.highPassHz, sr);
         c.outHp.setLowPass (profile.highPassHz, sr);
-        c.outLp.setLowPass (profile.lowPassHz, sr);
+        c.outLp.design (profile.lowPassHz, sr);
         c.xfmrBand.setLowPass (profile.transformerCornerHz, sr);
         c.dcBlock.setLowPass (8.0, sr);
         c.scHpOn = s.sidechainHpfHz > 1.0f;
@@ -374,7 +374,20 @@ void Engine::process (float* const* data, int numChannels, int numSamples, const
             // cell before the makeup: the output knob is outside the loop.
             c.lastCell = v;
             float y = v * c.makeup;
-            y = tubes ? stages->output.process (y, colourAmount) : clip * std::tanh (y / clip);
+            if (tubes)
+                y = stages->output.process (y, colourAmount, c.outputAa2);
+            else
+            {
+                const float now = y;            // one sample late, like the tube output stage
+                y = c.outputAa.process ((double) c.lastIdeal, [clip] (double v) { return clip * std::tanh (v / clip); },
+                                        [clip] (double v)
+                                        {
+                                            const double a = std::abs (v / clip);
+                                            const double logCosh = a + std::log1p (std::exp (-2.0 * a)) - 0.69314718055994530942;
+                                            return (double) clip * clip * logCosh - 0.5 * v * v;
+                                        });
+                c.lastIdeal = now;
+            }
             y = c.outHp.hp (c.outLp.lp (y));
 
             const float target = s.bypass ? 1.0f : 0.0f;
@@ -383,7 +396,16 @@ void Engine::process (float* const* data, int numChannels, int numSamples, const
                                                    : std::max (0.0f, c.bypassMix - bypassStep);
 
             const float wet = y * fromVolts;
-            data[i][n] = wet + c.bypassMix * (dry - wet);
+            const float dryLate = c.lastDry;
+            c.lastDry = dry;
+            float out = wet + c.bypassMix * (dryLate - wet);
+            if (extraDelay > 0)
+            {
+                c.delay[(size_t) c.delayPos] = out;
+                c.delayPos = (c.delayPos + 1) % (extraDelay + 1);
+                out = c.delay[(size_t) c.delayPos];
+            }
+            data[i][n] = out;
         }
     }
 

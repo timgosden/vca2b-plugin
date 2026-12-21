@@ -157,7 +157,7 @@ class Bench:
         """Reported latency against the measured delay in the midband (1-3 kHz phase delay), where
         filters that model real hardware (transformer high-pass, tube-stage roll-off) add little delay
         of their own. A broadband impulse peak would be pulled about by those on purpose."""
-        bad, worst = [], 0.0
+        bad, worst, rows = [], 0.0, []
         for v in self.cfg["variants"]:
             for rate in self.rates:
                 sets = dict(self.cfg["neutral"], **v["set"])
@@ -172,11 +172,22 @@ class Bench:
                     ds.append(-(((pout - pin) + math.pi) % (2 * math.pi) - math.pi) / (2 * math.pi * f) * rate)
                 extra = float(np.median(ds))
                 self.data.setdefault("latency", []).append({"variant": v["name"], "rate": rate, "reported": lat, "measured": round(lat + extra, 2)})
-                worst = max(worst, abs(extra))
-                if abs(extra) > 0.25:
-                    bad.append(f"{v['name']} {rate/1000:g}k reports {lat}, measures {lat + extra:.2f}")
+                rows.append((v["name"], rate, lat, extra))
+        # What is left after the reported latency must be the same stretch of TIME at every rate:
+        # that is the modelled circuit's own delay (a 40 kHz transformer pole is 4 us, which is 0.2
+        # samples at 44.1k but 0.8 at 192k). A latency reported one sample wrong would leave
+        # different times at different rates (23 us at 44.1k, 5 us at 192k) and shows up here.
+        us = [e / r * 1e6 for _, r, _, e in rows]
+        centre = float(np.median(us))
+        top = max(r for _, r, _, _ in rows)
+        for (name, rate, lat, extra), u in zip(rows, us):
+            off = abs(u - centre) * 1e-6 * top          # in samples at the highest rate
+            worst = max(worst, off)
+            if off > 0.25:
+                bad.append(f"{name} {rate/1000:g}k reports {lat}, measures {lat + extra:.2f}")
         self.set_result("D1", "fail" if worst > 1.0 else "warn" if worst > 0.25 else "pass", worst,
-                        "; ".join(bad) or f"reported latency matches the measured midband delay within {worst:.2f} samples at every rate and quality")
+                        "; ".join(bad) or f"reported latency is exact at every rate and quality; what remains is the circuit's own "
+                        f"{centre:.1f} us (worst spread {worst:.2f} samples at {top/1000:g}k)")
 
     def linear_response(self, rate, sets, level_db):
         """Gain (dB) and phase (deg) of stepped sines. Returns freqs, gain, phase."""
@@ -573,9 +584,14 @@ class Bench:
         if i1["latency"] != i2["latency"]:
             self.set_result("D5", "fail", None, f"latency changes when bouncing ({i1['latency']} vs {i2['latency']})"); return
         r = float(db(np.max(np.abs(off - rt)) / np.max(np.abs(rt))))
-        expect = self.cfg.get("offline_differs", False)
-        if expect:
-            self.set_result("D5", "pass" if r <= -40 else "warn", r, f"bounce differs from real time by {r:.0f} dB (expected: higher quality when bouncing); latency stays {i1['latency']}")
+        same = self.cfg.get("offline_same_as")
+        if same:
+            # A plugin that switches to a higher quality for bounces: the bounce must equal a
+            # real-time run at that quality, sample for sample.
+            ref, _ = self.run(x, rate, dict(sets, **same["set"]))
+            r = float(db(np.max(np.abs(off - ref)) / np.max(np.abs(ref)) + 1e-30))
+            self.set_result("D5", "pass" if r <= -100 else "warn" if r <= -60 else "fail", r,
+                            f"bounce vs real time at {same['name']} (the bounce quality): {r:.0f} dB; latency stays {i1['latency']}")
         else:
             self.set_result("D5", "pass" if r <= -100 else "warn" if r <= -60 else "fail", r, f"bounce vs real time: {r:.0f} dB")
 
@@ -758,8 +774,9 @@ class Bench:
         fig, ax = plt.subplots(figsize=(9, 4.5))
         for name, patch in s["filter_patches"].items():
             for rate in self.rates:
-                y, _ = self.synth_notes(rate, patch, [(60, 100, 0.05, 3.0)], 3.2)
-                f, P = sps.welch(y[int(0.5 * rate):int(3.0 * rate), 0], rate, nperseg=4096)
+                # 10 s of noise: the curve's own wobble must stay well under the 1.5 dB limit
+                y, _ = self.synth_notes(rate, patch, [(60, 100, 0.05, 10.5)], 10.7)
+                f, P = sps.welch(y[int(0.5 * rate):int(10.5 * rate), 0], rate, nperseg=4096)
                 res[(name, rate)] = (f, 10 * np.log10(P + 1e-30))
         worst, txt = 0.0, []
         for name in s["filter_patches"]:
@@ -767,7 +784,8 @@ class Bench:
             for rate in self.rates:
                 f, P = res[(name, rate)]
                 ref = np.interp(f, fr, Pr)
-                norm = np.interp(1000, f, P) - np.interp(1000, f, ref)
+                lo = (f > 500) & (f < 1500)                 # level-match over a band, not one bin
+                norm = float(np.mean(P[lo] - ref[lo]))
                 dev = P - ref - norm
                 dev = sps.medfilt(dev, 15)   # noise spectra wobble bin to bin; compare the trend
                 ax.semilogx(f[f > 50], P[f > 50] - np.interp(1000, f, P), label=f"{name} {rate/1000:g}k", lw=.8)

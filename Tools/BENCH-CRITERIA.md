@@ -49,7 +49,7 @@ sample rate".
 
 | ID | Check | Pass | Warn |
 |----|-------|------|------|
-| D1 | **Latency** reported to the host matches the measured delay, every rate and quality | 0.25 sample | 1 sample |
+| D1 | **Latency** reported to the host matches the measured delay, every rate and quality. What is left over must be the same time at every rate (the modelled circuit's own delay), measured in samples at the highest rate | 0.25 sample | 1 sample |
 | D2 | Bypass nulls against the dry signal | -120 dB | -90 dB |
 | D3 | Same output at any buffer size (64, 1, 4096, random sizes) | -100 dB | -60 dB |
 | D4 | Mono track layout works (and matches stereo) | -80 dB | -40 dB |

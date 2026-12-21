@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <memory>
 #include <string>
 #include <utility>
@@ -167,6 +168,11 @@ public:
     // THD control (extra): scales the tube stages' drive, 0..2. Gain stays the same.
     void setColourAmount (float a) { colourAmount = std::clamp (a, 0.0f, 2.0f); }
 
+    // The engine delays everything by one sample (its anti-aliased output stage needs it),
+    // plus this many more, so the plugin can make the total latency a whole number of host samples.
+    static constexpr int ownDelay = 1, maxExtraDelay = 7;
+    void setExtraDelay (int samples) { extraDelay = std::clamp (samples, 0, maxExtraDelay); }
+
     // In-place, numChannels 1 or 2.
     // 'key', if given, replaces each channel's detector input (external side chain, same scaling as data).
     void process (float* const* data, int numChannels, int numSamples, const float* const* key = nullptr);
@@ -175,17 +181,101 @@ public:
     bool isLimiting (int ch) const { return meterLim[(size_t) ch]; }
 
 private:
+    // One-pole low/high-pass, bilinear with prewarping (topology-preserving form), so its
+    // phase matches the analog RC at every sample rate.
     struct OnePole
     {
         float a = 0.0f, z = 0.0f;
-        void setLowPass (double hz, double sr) { a = (float) (1.0 - std::exp (-2.0 * M_PI * std::min (hz, 0.49 * sr) / sr)); }
-        float lp (float x) { z += a * (x - z); return z; }
+        void setLowPass (double hz, double sr)
+        {
+            const double g = std::tan (M_PI * std::min (hz, 0.49 * sr) / sr);
+            a = (float) (g / (1.0 + g));
+        }
+        float lp (float x) { const float v = (x - z) * a; const float y = v + z; z = y + v; return y; }
         float hp (float x) { return x - lp (x); }
+    };
+
+    // The output transformer's ~40 kHz roll-off. Near the oversampled Nyquist no plain one-pole
+    // matches the analog RC in the audio band, so the first-order filter is fitted (least squares,
+    // magnitude and phase together, 100 Hz to 20 kHz) at each rate: within 0.2 dB and 2 degrees
+    // even at 88.2 kHz, so the response and phase are the same at every sample rate.
+    struct FittedLowPass
+    {
+        float b0 = 1.0f, b1 = 0.0f, a1 = 0.0f, x1 = 0.0f, y1 = 0.0f;
+
+        void design (double hz, double sr)
+        {
+            double ata[3][3] {}, atb[3] {};
+            const double top = std::min (20000.0, 0.45 * sr);
+            for (int i = 0; i < 200; ++i)
+            {
+                const double f = 100.0 + (top - 100.0) * i / 199.0;
+                const std::complex<double> ha = 1.0 / std::complex<double> (1.0, f / hz);
+                const std::complex<double> zi = std::polar (1.0, -2.0 * M_PI * f / sr);
+                const std::complex<double> col[3] = { 1.0, zi, -ha * zi };
+                for (int part = 0; part < 2; ++part)
+                {
+                    double row[3], r = part == 0 ? ha.real() : ha.imag();
+                    for (int k = 0; k < 3; ++k)
+                        row[k] = part == 0 ? col[k].real() : col[k].imag();
+                    for (int j = 0; j < 3; ++j)
+                    {
+                        atb[j] += row[j] * r;
+                        for (int k = 0; k < 3; ++k)
+                            ata[j][k] += row[j] * row[k];
+                    }
+                }
+            }
+            // Gaussian elimination, 3x3
+            for (int c = 0; c < 3; ++c)
+            {
+                int pivot = c;
+                for (int r = c + 1; r < 3; ++r)
+                    if (std::abs (ata[r][c]) > std::abs (ata[pivot][c])) pivot = r;
+                std::swap (ata[c], ata[pivot]);
+                std::swap (atb[c], atb[pivot]);
+                for (int r = c + 1; r < 3; ++r)
+                {
+                    const double m = ata[r][c] / ata[c][c];
+                    for (int k = c; k < 3; ++k) ata[r][k] -= m * ata[c][k];
+                    atb[r] -= m * atb[c];
+                }
+            }
+            double x[3];
+            for (int c = 2; c >= 0; --c)
+            {
+                double v = atb[c];
+                for (int k = c + 1; k < 3; ++k) v -= ata[c][k] * x[k];
+                x[c] = v / ata[c][c];
+            }
+            if (! (std::abs (x[2]) < 0.99) || ! std::isfinite (x[0] + x[1]))
+            {
+                // fall back to the plain bilinear one-pole
+                const double g = std::tan (M_PI * std::min (hz, 0.49 * sr) / sr);
+                x[0] = x[1] = g / (1.0 + g);
+                x[2] = -(1.0 - g) / (1.0 + g);
+            }
+            const double dc = (x[0] + x[1]) / (1.0 + x[2]);      // exactly unity at DC
+            b0 = (float) (x[0] / dc);
+            b1 = (float) (x[1] / dc);
+            a1 = (float) x[2];
+        }
+
+        float lp (float x)
+        {
+            const float y = b0 * x + b1 * x1 - a1 * y1;
+            x1 = x;
+            y1 = y;
+            return y;
+        }
     };
 
     struct Channel
     {
-        OnePole inHp, outHp, outLp, xfmrBand, dcBlock, scHp1, scHp2;
+        FittedLowPass outLp;
+        OnePole inHp, outHp, xfmrBand, dcBlock, scHp1, scHp2;
+        Antialias outputAa;                  // band-limits the ideal (tanh) output clipping
+        Antialias2 outputAa2;                // band-limits the output stage's clipping
         bool scHpOn = false;
         std::array<float, 3> env {};     // compressor control voltage stages (in meter steps)
         float limEnv = 0.0f;             // limiter control voltage (in meter steps)
@@ -193,6 +283,9 @@ private:
         float controlV = 0.0f;           // this channel's own control voltage, LED steps
         float appliedGr = 0.0f;
         float bypassMix = 0.0f;          // 0 = in, 1 = bypassed
+        float lastDry = 0.0f, lastIdeal = 0.0f;   // one-sample delay to match the output stage
+        std::array<float, maxExtraDelay + 1> delay {};
+        int delayPos = 0;
 
         // derived coefficients
         float invThreshold = 0.0f, gain = 0.0f;         // 1 / threshold amplitude, steps per unit over
@@ -220,6 +313,7 @@ private:
     float bypassStep = 0.001f;
     bool tubeColour = true;
     float colourAmount = 1.0f;
+    int extraDelay = 0;
     bool dirty = true;
 };
 

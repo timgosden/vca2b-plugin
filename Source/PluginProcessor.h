@@ -125,7 +125,7 @@ private:
     std::array<juce::File, 2> namFile;
 
     std::array<std::unique_ptr<juce::dsp::Oversampling<float>>, 2> oversampling, keyOversampling;
-    int padSamples = 0;   // 2x path delayed to the 4x path's latency so switching never moves timing
+    std::array<int, 2> pathLatency {}, pad {};   // host samples per quality path, and its padding
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::None> wetPad { 1024 };
     juce::AudioBuffer<float> keyBuffer;
     float inGainNow = 1.0f, outGainNow = 1.0f, mixNow = 1.0f;

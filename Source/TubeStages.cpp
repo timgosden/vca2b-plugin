@@ -182,14 +182,31 @@ void OutputStage::build (float clipDbu, float imbalance)
     std::vector<double> u (n);
     for (int i = 0; i < n; ++i)
         u[(size_t) i] = xd[(size_t) i] + beta * (a0 >= 0.0 ? 1.0 : -1.0) * yo[(size_t) i];
+    // Smooth (monotone cubic, Fritsch-Carlson) through the solved points: straight lines between
+    // them would put a tiny corner at every point, and at high drive those corners alias.
+    std::vector<double> slope (n, 0.0);
+    {
+        std::vector<double> sec (n - 1);
+        for (int i = 0; i < n - 1; ++i)
+            sec[(size_t) i] = (yo[(size_t) i + 1] - yo[(size_t) i]) / std::max (1.0e-12, u[(size_t) i + 1] - u[(size_t) i]);
+        slope[0] = sec[0];
+        slope[(size_t) n - 1] = sec[(size_t) n - 2];
+        for (int i = 1; i < n - 1; ++i)
+        {
+            const double a = sec[(size_t) i - 1], b = sec[(size_t) i];
+            slope[(size_t) i] = a * b <= 0.0 ? 0.0 : 2.0 * a * b / (a + b);    // harmonic mean keeps it monotone
+        }
+    }
     auto closed = [&] (double uu)
     {
         if (uu <= u.front()) return yo.front();
         if (uu >= u.back()) return yo.back();
         const auto it = std::upper_bound (u.begin(), u.end(), uu);
         const auto k = (size_t) std::distance (u.begin(), it);
-        const double t = (uu - u[k - 1]) / std::max (1.0e-12, u[k] - u[k - 1]);
-        return yo[k - 1] + t * (yo[k] - yo[k - 1]);
+        const double h = std::max (1.0e-12, u[k] - u[k - 1]);
+        const double t = (uu - u[k - 1]) / h, t2 = t * t, t3 = t2 * t;
+        return (2.0 * t3 - 3.0 * t2 + 1.0) * yo[k - 1] + (t3 - 2.0 * t2 + t) * h * slope[k - 1]
+             + (-2.0 * t3 + 3.0 * t2) * yo[k] + (t3 - t2) * h * slope[k];
     };
     const double gc = (closed (1.0e-3) - closed (-1.0e-3)) / 2.0e-3;
 
@@ -231,6 +248,7 @@ void OutputStage::build (float clipDbu, float imbalance)
     const double off = shaped (0.0, k);
     for (int i = 0; i < m; ++i)
         transfer.y[(size_t) i] = (float) (shaped (-xMax + 2.0 * xMax * i / (m - 1), k) - off);
+    transfer.buildArea2();
 }
 
 } // namespace vca2b

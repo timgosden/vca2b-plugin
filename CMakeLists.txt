@@ -114,6 +114,12 @@ if(VCA2B_BUILD_TOOLS)
     target_compile_definitions(VCA2BTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     target_link_libraries(VCA2BTest PRIVATE vca2b_model ${NAM_LINK} juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
 
+    # Plugin Doctor style bench (Tools/bench.py drives it)
+    juce_add_console_app(BenchRun PRODUCT_NAME "BenchRun")
+    target_sources(BenchRun PRIVATE Tools/BenchRun.cpp ${VCA2B_PLUGIN_SOURCES})
+    target_compile_definitions(BenchRun PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Build_Standalone=0)
+    target_link_libraries(BenchRun PRIVATE vca2b_model ${NAM_LINK} juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+
     add_executable(vca2b-render Tools/Render.cpp)
     target_link_libraries(vca2b-render PRIVATE vca2b_model)
 endif()

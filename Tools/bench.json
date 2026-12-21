@@ -1,0 +1,139 @@
+{
+ "name": "Tube-Tone VCA-2B",
+ "kind": "effect",
+ "rates": [
+  44100,
+  48000,
+  96000,
+  192000
+ ],
+ "base": {},
+ "variants": [
+  {
+   "name": "Auto (2x live)",
+   "set": {
+    "quality": 2
+   },
+   "default": true
+  },
+  {
+   "name": "2x",
+   "set": {
+    "quality": 0
+   }
+  },
+  {
+   "name": "4x",
+   "set": {
+    "quality": 1
+   }
+  }
+ ],
+ "neutral": {
+  "c1_threshold": 0,
+  "c2_threshold": 0,
+  "c1_limiter": 0,
+  "c2_limiter": 0
+ },
+ "linear_db": -40,
+ "hot": {
+  "level_db": 0,
+  "set": {}
+ },
+ "bypass": {
+  "power": 0
+ },
+ "dynamics": {
+  "set": {
+   "c1_threshold": 6,
+   "c2_threshold": 6,
+   "c1_ratio": 6,
+   "c2_ratio": 6,
+   "c1_attack": 3,
+   "c2_attack": 3,
+   "c1_release": 3,
+   "c2_release": 3
+  },
+  "ar_levels": [
+   -30,
+   -6
+  ],
+  "transient_db": -6
+ },
+ "gain_stage_expect_db": 0,
+ "thd_levels": [
+  -18,
+  -6,
+  0
+ ],
+ "offline_differs": true,
+ "zipper": [
+  "out_trim=-12:12",
+  "c1_threshold=0:10",
+  "in_trim=-6:6",
+  "mix=0:100"
+ ],
+ "ms_set": {
+  "stereo": 1
+ },
+ "state_set": {
+  "c1_threshold": 3.3,
+  "quality": 1,
+  "out_trim": 2.5,
+  "thd": 150,
+  "stereo": 1
+ },
+ "extremes": [
+  {
+   "in_trim": 18,
+   "c1_threshold": 10,
+   "c2_threshold": 10,
+   "c1_ratio": 10,
+   "c2_ratio": 10,
+   "c1_attack": 0,
+   "c2_attack": 0,
+   "c1_release": 0,
+   "c2_release": 0,
+   "c1_limiter": 10,
+   "c2_limiter": 10,
+   "c1_output": 10,
+   "c2_output": 10,
+   "out_trim": 18
+  },
+  {
+   "in_trim": 18,
+   "thd": 200,
+   "c1_output": 10,
+   "c2_output": 10
+  },
+  {
+   "in_trim": -18,
+   "out_trim": -18,
+   "c1_output": -6,
+   "c2_output": -6,
+   "mix": 0
+  },
+  {
+   "stereo": 1,
+   "in_trim": 18,
+   "c1_threshold": 10,
+   "c1_ratio": 10,
+   "c1_attack": 0,
+   "c1_release": 0,
+   "auto_gain": 1
+  }
+ ],
+ "cpu_budget_percent": 8,
+ "noise_limit_db": -130,
+ "pending": {
+  "H1": "Match to Tim's LCA 2B captures: waiting on the capture run",
+  "H2": "NAM capture colour: waiting on a capture"
+ },
+ "overdrive": {
+  "level_db": -3,
+  "set": {
+   "in_trim": 12
+  },
+  "label": "0 dBFS sine with +9 dB input trim, about +27 dBu"
+ }
+}

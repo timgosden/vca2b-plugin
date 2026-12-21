@@ -241,10 +241,10 @@ public:
         statusLabel.setFont (VcaLook::font (14.0f));
         statusLabel.setJustificationType (juce::Justification::topLeft);
         whatLabel.setJustificationType (juce::Justification::topLeft);
+        listModel.owner = this;   // before setModel: the list asks for its rows straight away
         passList.setModel (&listModel);
         passList.setRowHeight (24);
         passList.setColour (juce::ListBox::backgroundColourId, juce::Colour (0x40000000));
-        listModel.owner = this;
         recordButton.onClick = [this] { record(); };
         backButton.onClick = [this] { showPasses (false); };
         skipButton.onClick = [this] { selectPass (current + 1); };
@@ -371,7 +371,7 @@ private:
     struct ListModel : juce::ListBoxModel
     {
         MainComponent* owner = nullptr;
-        int getNumRows() override { return (int) owner->passes.size(); }
+        int getNumRows() override { return owner != nullptr ? (int) owner->passes.size() : 0; }
         void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
         {
             if (selected) g.fillAll (juce::Colour (0x553a6cc4));

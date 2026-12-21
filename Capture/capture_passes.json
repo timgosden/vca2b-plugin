@@ -1,5 +1,5 @@
 {
-  "note": "Dial values are 0 (fully anticlockwise) to 10 (fully clockwise), 5 = straight up. Anything not listed uses 'defaults'. Channel 1 unless a pass says channel 2, link off, bypass switch at IN.",
+  "note": "Dial values are 0 (fully anticlockwise) to 10 (fully clockwise), 5 = straight up. Anything not listed uses 'defaults'. Channel 1 unless a pass says channel 2, link off, bypass switch at IN, limiter switch off unless a pass says on.",
   "defaults": {
     "threshold": 5,
     "ratio": 5,
@@ -137,7 +137,7 @@
     },
     {
       "id": "17",
-      "what": "Compressor OFF, limiter 5",
+      "what": "Compressor OFF, limiter 5. Limiter switch ON",
       "threshold": 0,
       "limiter": 5,
       "sweep": "limiter",
@@ -145,7 +145,7 @@
     },
     {
       "id": "18",
-      "what": "Compressor OFF, limiter 10",
+      "what": "Compressor OFF, limiter 10. Limiter switch ON",
       "threshold": 0,
       "limiter": 10,
       "sweep": "limiter",
@@ -209,7 +209,7 @@
     },
     {
       "id": "27",
-      "what": "Compressor OFF, limiter 2.5",
+      "what": "Compressor OFF, limiter 2.5. Limiter switch ON",
       "threshold": 0,
       "limiter": 2.5,
       "sweep": "limiter",
@@ -217,7 +217,7 @@
     },
     {
       "id": "28",
-      "what": "Compressor OFF, limiter 7.5",
+      "what": "Compressor OFF, limiter 7.5. Limiter switch ON",
       "threshold": 0,
       "limiter": 7.5,
       "sweep": "limiter",

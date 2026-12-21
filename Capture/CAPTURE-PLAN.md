@@ -19,7 +19,7 @@ Everything the plugin does is driven by a profile. These captures replace the ma
 5. Press **START THE PASSES** and follow the screen. Each pass shows every knob with where it should point; the ones that change are ringed in yellow. Set them, press **RECORD**, hands off for 80 seconds. The app checks each take (level, clipping, start marker) and moves on.
    - Pass 00 is a loopback: cable the output straight to the input for that one, then plug the unit back in.
    - Dial positions are 0 = fully left, 5 = straight up, 10 = fully right.
-   - Keep LINK off and BYPASS on IN throughout. OUTPUT stays at its 0 dB mark.
+   - Keep LINK off and BYPASS on IN throughout. OUTPUT stays at its 0 dB mark. The limiter on/off switch stays OFF except on the limiter passes, which say "Limiter switch ON".
 6. When it says all done, the folder is in ~/Music/VCA2B Captures/. Tell Claude and it will fit the profile.
 
 ## What each pass measures

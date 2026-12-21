@@ -14,6 +14,7 @@ Everything the plugin does is driven by a profile. These captures replace the ma
 1. Open **VCA2B Capture**. Pick your interface, set it to **48 kHz**.
 2. Choose the output that feeds LCA channel 1 in, and the input that LCA channel 1 out comes back on. No preamp gain, no monitoring, no plugins on that input.
 3. Enter your interface's output level at 0 dBFS (in the interface spec, e.g. +18, +20 or +24 dBu).
+   **RME UCX II (Tim's):** in TotalMix FX, set the line output you use and line inputs 3-8 to **+19 dBu**, with input gain/trim at **0 dB**. Then enter **19** (the app's default). Use a rear line input (3-8), not the front mic/instrument inputs.
 4. Press **TEST WIRING**: a quiet 1 kHz tone plays and the return meter should move.
 5. Press **START THE PASSES** and follow the screen. Each pass shows every knob with where it should point; the ones that change are ringed in yellow. Set them, press **RECORD**, hands off for 80 seconds. The app checks each take (level, clipping, start marker) and moves on.
    - Pass 00 is a loopback: cable the output straight to the input for that one, then plug the unit back in.

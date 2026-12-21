@@ -219,7 +219,7 @@ public:
         inBox.onChange = [this] { rig.inChannel = inBox.getSelectedItemIndex(); };
 
         levelSlider.setRange (0.0, 30.0, 0.5);
-        levelSlider.setValue (18.0);
+        levelSlider.setValue (19.0);   // RME UCX II at its +19 dBu setting
         levelSlider.setTextValueSuffix (" dBu");
         levelSlider.setSliderStyle (juce::Slider::IncDecButtons);
         levelSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 80, 24);

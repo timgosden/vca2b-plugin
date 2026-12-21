@@ -77,7 +77,7 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
 
-    static constexpr int panelWidth = 1230, panelHeight = 270;
+    static constexpr int panelWidth = 1270, panelHeight = 270;
     void showSetupForScreenshot() { setupOpen = true; updateSetup(); }
 
 private:

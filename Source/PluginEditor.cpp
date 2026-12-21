@@ -364,7 +364,7 @@ void Vca2bPanel::updateSetup()
 }
 
 // Layout constants (panel coordinates)
-static constexpr float chanX[2] = { 168.0f, 656.0f };
+static constexpr float chanX[2] = { 168.0f, 686.0f };
 static constexpr float rowTop = 86.0f, rowBottom = 194.0f;
 
 void Vca2bPanel::resized()
@@ -385,10 +385,10 @@ void Vca2bPanel::resized()
         place (*k.attack, x0 + 48.0f, rowBottom, kw, kh, off);
         place (*k.release, x0 + 152.0f, rowBottom, kw, kh, off);
         place (*k.preset, x0 + 256.0f, rowBottom, kw, kh, off);
-        place (*k.limiter, x0 + 418.0f, rowTop, kw, kh, off);
+        place (*k.limiter, x0 + 448.0f, rowTop, kw, kh, off);
         k.meter.setBounds (juce::Rectangle<float> (40.0f, 92.0f).withCentre ({ x0 + 330.0f, rowTop - 2.0f }).toNearestInt());
         place (*k.mode, x0 + 332.0f, rowBottom - 4.0f, 50.0f, 62.0f, 0.0f);
-        place (*k.limOn, x0 + 418.0f, rowBottom - 4.0f, 70.0f, 62.0f, 0.0f);
+        place (*k.limOn, x0 + 384.0f, rowTop + 16.0f, 50.0f, 62.0f, 0.0f);   // under the lim LED, like the unit
     }
 
     setupPanel.setBounds (juce::Rectangle<int> (640, 150).withCentre ({ panelWidth / 2, panelHeight / 2 }));
@@ -419,8 +419,8 @@ void Vca2bPanel::resized()
     }
 }
 
-juce::Rectangle<float> Vca2bPanel::powerSwitchBounds() const { return juce::Rectangle<float> (60.0f, 60.0f).withCentre ({ 1170.0f, rowBottom - 6.0f }); }
-juce::Rectangle<float> Vca2bPanel::setupBounds() const { return { 1140.0f, 248.0f, 60.0f, 16.0f }; }
+juce::Rectangle<float> Vca2bPanel::powerSwitchBounds() const { return juce::Rectangle<float> (60.0f, 60.0f).withCentre ({ 1214.0f, rowBottom - 6.0f }); }
+juce::Rectangle<float> Vca2bPanel::setupBounds() const { return { 1184.0f, 248.0f, 60.0f, 16.0f }; }
 
 void Vca2bPanel::mouseDown (const juce::MouseEvent& e)
 {
@@ -463,7 +463,7 @@ void Vca2bPanel::timerCallback()
         if (lim != k.limLed)
         {
             k.limLed = lim;
-            repaint (juce::Rectangle<int> (30, 30).withCentre ({ (int) chanX[c] + 370, (int) rowTop - 36 }));
+            repaint (juce::Rectangle<int> (30, 30).withCentre ({ (int) chanX[c] + 384, (int) rowTop - 36 }));
         }
     }
 }
@@ -475,7 +475,7 @@ void Vca2bPanel::paintChannel (juce::Graphics& g, int c, float x0)
     g.setFont (VcaLook::font (10.5f, true));
     g.drawText (c == 1 && ch2Shared ? juce::String ("COMPRESSOR 2: LINKED TO 1") : "COMPRESSOR " + n,
                 juce::Rectangle<float> (x0 + 32.0f, 18.0f, 240.0f, 14.0f), juce::Justification::centred);
-    g.drawText ("LIMITER " + n, juce::Rectangle<float> (x0 + 368.0f, 18.0f, 100.0f, 14.0f), juce::Justification::centred);
+    g.drawText ("LIMITER " + n, juce::Rectangle<float> (x0 + 366.0f, 18.0f, 100.0f, 14.0f), juce::Justification::centred);
     g.setColour (legend.withAlpha (0.5f));
     const float gapHalf = c == 1 && ch2Shared ? 92.0f : 52.0f;   // keep the rules clear of a longer title
     g.drawLine (x0 + 20.0f, 25.0f, x0 + 152.0f - gapHalf, 25.0f, 0.8f);
@@ -486,7 +486,7 @@ void Vca2bPanel::paintChannel (juce::Graphics& g, int c, float x0)
     g.drawText ("GR dB", juce::Rectangle<float> (x0 + 308.0f, 130.0f, 40.0f, 10.0f), juce::Justification::centred);
 
     // limiter LED
-    const auto ledC = juce::Point<float> (chanX[c] + 370.0f, rowTop - 36.0f);
+    const auto ledC = juce::Point<float> (chanX[c] + 384.0f, rowTop - 36.0f);
     const bool on = ch[(size_t) c].limLed;
     if (on)
     {
@@ -505,7 +505,7 @@ void Vca2bPanel::paintPower (juce::Graphics& g)
     const bool on = proc.params.getRawParameterValue (ParamIds::power)->load() > 0.5f;
 
     // jewel lamp with a chrome bezel
-    const auto lc = juce::Point<float> (1170.0f, rowTop - 8.0f);
+    const auto lc = juce::Point<float> (1214.0f, rowTop - 8.0f);
     g.setColour (juce::Colours::black.withAlpha (0.35f));
     g.fillEllipse (juce::Rectangle<float> (36.0f, 36.0f).withCentre (lc.translated (0.0f, 2.0f)));
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff6f7f9), lc.x - 12.0f, lc.y - 12.0f, juce::Colour (0xff62666d), lc.x + 12.0f, lc.y + 14.0f, false));
@@ -1054,7 +1054,7 @@ void TopBar::resized()
     at (matchButton, 948, 48);
     at (qualityBox, 1004, 64, 14, 22);
     at (colourBox, 1076, 74, 14, 22);
-    at (setupButton, 1160, 56);
+    at (setupButton, 1196, 64);
 }
 
 //==============================================================================

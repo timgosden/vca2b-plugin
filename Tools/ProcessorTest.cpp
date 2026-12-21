@@ -207,11 +207,34 @@ int main (int argc, char** argv)
             out = run (p, silent, block, rng);
             CHECK (out.getMagnitude (0, out.getNumSamples() / 2, out.getNumSamples() / 2) < 1.0e-6f, (tag + ": silence stays silent").toRawUTF8());
 
-            // follow mode copies channel 1 to channel 2
-            setParam (p, ParamIds::follow, 1.0f);
+            // follow mode: channel 2 uses channel 1's settings, and no parameter is rewritten
             setParam (p, "c1_ratio", 7.0f);
-            CHECK (std::abs (p.params.getRawParameterValue ("c2_ratio")->load() - 7.0f) < 0.01f, (tag + ": channel 2 follows channel 1").toRawUTF8());
-            setParam (p, ParamIds::follow, 0.0f);
+            if (chans == 2)
+            {
+                setParam (p, ParamIds::link, 0.0f);
+                setParam (p, "c1_threshold", 9.0f);
+                setParam (p, "c2_threshold", 0.0f);
+                setParam (p, ParamIds::follow, 1.0f);
+                juce::AudioBuffer<float> same (2, (int) sr);
+                for (int i = 0; i < same.getNumSamples(); ++i)
+                    same.setSample (0, i, 0.5f * std::sin (0.05f * (float) i)), same.setSample (1, i, same.getSample (0, i));
+                out = run (p, same, block, rng);
+                const int h = out.getNumSamples() / 2;
+                const float d = std::abs (juce::Decibels::gainToDecibels (out.getRMSLevel (0, h, h) / out.getRMSLevel (1, h, h)));
+                CHECK (d < 0.05f, (tag + ": channel 2 follows channel 1").toRawUTF8());
+                CHECK (std::abs (p.params.getRawParameterValue ("c2_threshold")->load()) < 0.01f, (tag + ": follow leaves channel 2 knobs alone").toRawUTF8());
+                setParam (p, ParamIds::follow, 0.0f);
+                out = run (p, same, block, rng);
+                const float d2 = std::abs (juce::Decibels::gainToDecibels (out.getRMSLevel (0, h, h) / out.getRMSLevel (1, h, h)));
+                CHECK (d2 > 1.0f, (tag + ": channels independent with follow off").toRawUTF8());
+                setParam (p, "c1_threshold", 0.0f);
+                setParam (p, ParamIds::link, 1.0f);
+            }
+            // M/S does not touch the link parameter (auval checks this)
+            setParam (p, ParamIds::link, 1.0f);
+            setParam (p, ParamIds::stereo, 1.0f);
+            CHECK (p.params.getRawParameterValue (ParamIds::link)->load() > 0.5f, (tag + ": M/S leaves link alone").toRawUTF8());
+            setParam (p, ParamIds::stereo, 0.0f);
 
             // state round trip
             juce::MemoryBlock state;

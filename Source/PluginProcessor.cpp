@@ -145,31 +145,10 @@ bool Vca2bProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 
 void Vca2bProcessor::parameterChanged (const juce::String& id, float value)
 {
-    // "Ch 2 follows Ch 1": copy channel 1 moves onto channel 2's knobs so the panel shows it.
-    if (! followingNow && id.startsWith ("c1_") && *params.getRawParameterValue (ParamIds::follow) > 0.5f
-)
-    {
-        const juce::ScopedValueSetter<bool> svs (followingNow, true);
-        if (auto* p = params.getParameter ("c2_" + id.substring (3)))
-            p->setValueNotifyingHost (p->convertTo0to1 (value));
-    }
+    // Nothing here writes other parameters (AU hosts and auval need every parameter to keep the value it was given).
+    // "Ch 2 follows Ch 1" is applied in pushSettings, and the editor mirrors the knobs on screen.
     if (id == ParamIds::colour)
         updateLatency();
-    // M/S usually wants the mid and side compressed on their own
-    if (id == ParamIds::stereo && value > 0.5f && ! followingNow)
-        if (auto* p = params.getParameter (ParamIds::link))
-        {
-            const juce::ScopedValueSetter<bool> svs (followingNow, true);
-            p->setValueNotifyingHost (0.0f);
-        }
-    if (id == ParamIds::follow && value > 0.5f && ! followingNow)
-    {
-        const juce::ScopedValueSetter<bool> svs (followingNow, true);
-        for (auto* name : channelParams)
-            if (auto* src = params.getParameter (ParamIds::ch (0, name)))
-                    if (auto* dst = params.getParameter (ParamIds::ch (1, name)))
-                        dst->setValueNotifyingHost (src->getValue());
-    }
     // settings that change the level make AUTO learn again (the output knob and trim are on top of it)
     if (! id.endsWith ("output") && id != ParamIds::outTrim && id != ParamIds::match && id != ParamIds::quality
  && id != ParamIds::power)
@@ -181,8 +160,10 @@ void Vca2bProcessor::pushSettings()
 {
     settingsDirty = false;
     auto get = [this] (const juce::String& id) { return params.getRawParameterValue (id)->load(); };
-    for (int c = 0; c < 2; ++c)
+    const bool follow = get (ParamIds::follow) > 0.5f;
+    for (int ch = 0; ch < 2; ++ch)
     {
+        const int c = follow ? 0 : ch;   // channel 2 follows channel 1
         vca2b::ChannelSettings s;
         s.outputDb = get (ParamIds::ch (c, "output"));
         s.ratioDial = get (ParamIds::ch (c, "ratio"));
@@ -193,12 +174,12 @@ void Vca2bProcessor::pushSettings()
         s.usePreset = get (ParamIds::ch (c, "mode")) > 0.5f;
         s.limiterDial = get (ParamIds::ch (c, "limiter"));
         s.link = get (ParamIds::link) > 0.5f ? 1 : 0;
-        bypassed[(size_t) c] = false;   // the power switch is the bypass
+        bypassed[(size_t) ch] = false;   // the power switch is the bypass
         s.bypass = false;   // bypass is done outside the engine as a true, latency-matched bypass
         static constexpr float hpf[] = { 0.0f, 60.0f, 100.0f, 150.0f, 250.0f };
         s.sidechainHpfHz = hpf[juce::jlimit (0, 4, (int) get (ParamIds::scHpf))];
         for (auto& e : engines)
-            e.setSettings (c, s);
+            e.setSettings (ch, s);
     }
     for (auto& e : engines)
     {

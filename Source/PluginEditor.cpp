@@ -437,6 +437,17 @@ void Vca2bPanel::mouseDown (const juce::MouseEvent& e)
 
 void Vca2bPanel::timerCallback()
 {
+    // "Ch 2 follows Ch 1": the sound already follows; mirror the knobs so the panel shows it
+    if (proc.params.getRawParameterValue (ParamIds::follow)->load() > 0.5f)
+        for (auto* name : { "output", "ratio", "threshold", "attack", "release", "preset", "mode", "limiter" })
+            if (auto* src = proc.params.getParameter (ParamIds::ch (0, name)))
+                if (auto* dst = proc.params.getParameter (ParamIds::ch (1, name)))
+                    if (std::abs (src->getValue() - dst->getValue()) > 1.0e-6f)
+                    {
+                        dst->beginChangeGesture();
+                        dst->setValueNotifyingHost (src->getValue());
+                        dst->endChangeGesture();
+                    }
     for (int c = 0; c < 2; ++c)
     {
         auto& k = ch[(size_t) c];
